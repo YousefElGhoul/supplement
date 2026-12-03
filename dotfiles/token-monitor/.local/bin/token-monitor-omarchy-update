@@ -13,7 +13,10 @@ import tempfile
 
 MIGRATED = {"claude": "Claude Code", "codex": "Codex"}
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "token-monitor"
+USAGE_DIR = STATE / "token-monitor/agents/usage"
+CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+CONFIG = CONFIG_HOME / "token-monitor"
+COLLECTOR = CONFIG_HOME / "omarchy/plugins/ghoul.token-monitor-agents/collect-usage.sh"
 REFRESH = Path.home() / ".local/bin/token-monitor-refresh"
 
 
@@ -54,11 +57,10 @@ def project(provider, name, rows, periods=None):
 
 
 def write_record(provider, record):
-    directory = STATE / "omarchy/agents/usage"
-    directory.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=directory, mode="w", delete=False) as file:
+    USAGE_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=USAGE_DIR, mode="w", delete=False) as file:
         json.dump(record, file, allow_nan=False)
-    os.replace(file.name, directory / f"{provider}.json")
+    os.replace(file.name, USAGE_DIR / f"{provider}.json")
 
 
 def request_refresh(limits_only):
@@ -99,7 +101,7 @@ def update_hub(targets, refresh):
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         for provider in targets:
             try:
-                record = json.loads((STATE / f"omarchy/agents/usage/{provider}.json").read_text())
+                record = json.loads((USAGE_DIR / f"{provider}.json").read_text())
             except (OSError, ValueError):
                 record = project(provider, MIGRATED[provider], [])
             record.update(limitsStale=True, usageStatusText="Token Monitor Hub unavailable")
@@ -138,7 +140,7 @@ def main(args):
         hub = pool.submit(update_hub, targets, refresh)
         status = 0
         if not selected or selected - MIGRATED.keys() - excluded:
-            command = ["/usr/bin/omarchy-agent-usage-update", *flags]
+            command = ["bash", str(COLLECTOR), *flags]
             for provider in sorted(excluded | MIGRATED.keys()):
                 command.extend(("--except", provider))
             status = subprocess.run([*command, *(selected - MIGRATED.keys())]).returncode

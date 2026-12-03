@@ -18,15 +18,35 @@ target = home / "plugins/ghoul.token-monitor-agents"
 manifest = json.loads((source / "manifest.json").read_text())
 if manifest["id"] != "omarchy.agents":
     raise SystemExit("Unrecognized Omarchy Agents manifest")
+display_name = "Token Monitor"
+
+state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+state_expr = "${XDG_STATE_HOME:-$HOME/.local/state}"
+collector = Path("/usr/bin/omarchy-agent-usage-update").read_text()
+stock_output = f'USAGE_DIR="{state_expr}/omarchy/agents/usage"'
+if collector.splitlines().count(stock_output) != 1:
+    raise SystemExit("Unrecognized Omarchy Agents collector output path")
+collector = collector.replace(stock_output, f'USAGE_DIR="{state_expr}/token-monitor/agents/usage"')
+# The native autoswitch command reads the stock usage files and updates the
+# shared account registry. Leave automatic switching to the stock updater.
+collector, count = re.subn(r"^# Fresh limits are when switching accounts.*?(?=^exit \$status$)",
+                           "", collector, flags=re.MULTILINE | re.DOTALL)
+if count != 1:
+    raise SystemExit("Unrecognized Omarchy Agents autoswitch block")
+
+helper = Path.home() / ".local/bin/token-monitor-omarchy-update"
 files = {}
 for name in ("Main.qml", "Panel.qml", "Agent.qml"):
     body = (source / name).read_text()
     if name in ("Main.qml", "Panel.qml"):
         if body.count("omarchy-agent-usage-update") != (2 if name == "Main.qml" else 1):
             raise SystemExit(f"Unrecognized Omarchy Agents refresh paths in {name}")
-        helper = str(Path.home() / ".local/bin/token-monitor-omarchy-update")
         if name == "Main.qml":
-            body = body.replace('"omarchy-agent-usage-update"', json.dumps(helper))
+            for file_name in ("usage", "order.json"):
+                if body.count(f'"/omarchy/agents/{file_name}"') != 1:
+                    raise SystemExit(f"Unrecognized Omarchy Agents panel path: {file_name}")
+                body = body.replace(f'"/omarchy/agents/{file_name}"', f'"/token-monitor/agents/{file_name}"')
+            body = body.replace('"omarchy-agent-usage-update"', json.dumps(str(helper)))
             timer = 'onTriggered: root.runUpdate(root.nearLimit ? "limits" : "normal")'
             if timer not in body:
                 raise SystemExit("Unrecognized Omarchy Agents refresh timer")
@@ -40,7 +60,25 @@ for name in ("Main.qml", "Panel.qml", "Agent.qml"):
         else:
             body = body.replace("&& omarchy-agent-usage-update", '&& "$HOME/.local/bin/token-monitor-omarchy-update"')
     if name == "Panel.qml":
-        body = body.replace('ipcTarget: "omarchy.agents"', 'ipcTarget: "ghoul.token-monitor-agents"')
+        for property_name in ("ipcTarget", "moduleName"):
+            body = body.replace(f'{property_name}: "omarchy.agents"', f'{property_name}: "{target.name}"')
+        if body.count('text: "󱚣"') != 1:
+            raise SystemExit("Unrecognized Omarchy Agents bar icon")
+        body = body.replace('text: "󱚣"', 'text: "󰄨"')
+        stock_title = 'title: Commons.I18n.t("agents.title")'
+        if body.count(stock_title) != 1:
+            raise SystemExit("Unrecognized Omarchy Agents panel heading")
+        body = body.replace(stock_title, f"title: {json.dumps(display_name)}")
+        # Account commands can launch the updater themselves. Scope the
+        # override to those commands so the stock panel still uses stock data.
+        account_path = json.dumps(f"PATH={target / 'bin'}:")
+        body = body.replace("  manageIpc: false", "  manageIpc: false\n"
+                            f'  readonly property string accountPath: {account_path} + Quickshell.env("PATH")')
+        for command, count in (("add", 3), ("rename", 1), ("use", 1)):
+            prefix = f'["omarchy-agent-account-{command}",'
+            if body.count(prefix) != count:
+                raise SystemExit(f"Unrecognized Omarchy Agents account command: {command}")
+            body = body.replace(prefix, f'["env", root.accountPath, "omarchy-agent-account-{command}",')
         # Remove the starter section, including its separator and keyboard stops.
         for pattern in (
             r'^      if \(!blankSlate\) \{\n        var tiles = \[\]\n[^\n]*starterPrompts[^\n]*\n        rows.push\(tiles\)\n      \}\n',
@@ -72,22 +110,28 @@ def save(path, text):
         file.write(text)
     os.replace(file.name, path)
 
+state_dir = state / "token-monitor/agents"
+(state_dir / "usage").mkdir(parents=True, exist_ok=True)
+stock_order = state / "omarchy/agents/order.json"
+order = state_dir / "order.json"
+if stock_order.is_file() and not order.exists():
+    save(order, stock_order.read_text())
+
 target.mkdir(parents=True, exist_ok=True)
+bin_dir = target / "bin"
+bin_dir.mkdir(exist_ok=True)
+shim = bin_dir / "omarchy-agent-usage-update"
+if not shim.is_symlink() or shim.readlink() != helper:
+    shim.symlink_to(helper)
 assets = target / "assets"
 if not assets.exists():
     assets.symlink_to(source / "assets", target_is_directory=True)
+save(target / "collect-usage.sh", collector)
 for name, body in files.items():
     save(target / name, body)
 manifest["id"] = target.name
+manifest["name"] = display_name
+manifest["barWidget"]["displayName"] = display_name
 manifest["barWidget"]["aliases"] = []
 save(target / "manifest.json", json.dumps(manifest, indent=2) + "\n")
-
-layout = home / "shell.json"
-if layout.is_file():
-    # Swap only the widget ID; preserve the user's live layout and settings.
-    body = layout.read_text()
-    updated = re.sub(r'("id"\s*:\s*)"omarchy\.agents"', r'\1"ghoul.token-monitor-agents"', body)
-    if updated != body:
-        json.loads(updated)
-        save(layout, updated)
 PY

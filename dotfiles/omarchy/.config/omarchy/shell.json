@@ -21,9 +21,6 @@
         },
         {
           "id": "omarchy.system-update"
-        },
-        {
-          "id": "ghoul.token-monitor-agents"
         }
       ],
       "left": [
@@ -49,6 +46,9 @@
         },
         {
           "id": "ghoul.agents"
+        },
+        {
+          "id": "ghoul.token-monitor-agents"
         },
         {
           "id": "omarchy.bluetooth"
