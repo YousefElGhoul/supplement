@@ -20,16 +20,20 @@ index ace21f7..cadb41e 100644
  const {
    applySessionUsageArchive,
    sessionUsageArchiveDate,
-@@ -207,6 +209,8 @@ async function main() {
+@@ -207,6 +209,12 @@ async function main() {
    // Electron can yield before its history read-modify-write reaches disk.
    let runtimeHandle = null;
    let refreshServer = null;
 +  let latestRecord;
 +  const uploaded = new WeakSet();
++  const helper = process.env.TOKEN_MONITOR_COMPANION_HELPER;
++  const companion = !dryRun && helper ? require(helper).fromEnvironment() : null;
++  let stopCompanion;
    if (!dryRun) registerPidFile(() => {
++    stopCompanion?.();
      refreshServer?.close();
      runtimeHandle?.stop();
-@@ -222,7 +226,11 @@ async function main() {
+@@ -222,7 +230,12 @@ async function main() {
      usageOptions,
      limitsOptions,
      transformUsage: summaryWithSessionUsageArchive,
@@ -37,12 +41,13 @@ index ace21f7..cadb41e 100644
 +    async deliver(record) {
 +      await deliver(record);
 +      uploaded.add(record);
++      companion?.uploaded(record);
 +    },
 +    onRecord: (record) => { latestRecord = record; },
      dryRun,
      onRuntime: (runtime) => { runtimeHandle = runtime; },
      onError: (error, reason) => console.error(`[${new Date().toISOString()}] (${reason}) ${error.message}`)
-@@ -235,11 +243,33 @@ async function main() {
+@@ -235,11 +248,34 @@ async function main() {
      }
      return;
    }
@@ -77,6 +82,7 @@ index ace21f7..cadb41e 100644
 +    await runtimeHandle.flush();
 +    if (!record || !uploaded.has(record) && !uploaded.has(latestRecord)) throw new Error('Hub upload failed');
    });
++  stopCompanion = companion?.start();
  }
  
 diff --git a/src/agent/quotaProbe.js b/src/agent/quotaProbe.js
@@ -375,26 +381,25 @@ diff --git a/src/shared/limits/runtime.js b/src/shared/limits/runtime.js
 index 01f4778..f14229d 100644
 --- a/src/shared/limits/runtime.js
 +++ b/src/shared/limits/runtime.js
-@@ -448,14 +448,16 @@ function createLimitsRuntime(initialOptions = {}, deps = {}) {
+@@ -448,7 +448,15 @@ function createLimitsRuntime(initialOptions = {}, deps = {}) {
        resetTimer = null;
        for (const key of next.keys || []) attemptedResetBoundaries.add(key);
-       const scopes = new Map((next.scopes || []).map((scope) => {
--        const normalized = normalizedScope(scope);
-+        const normalized = deps.providerRefreshPriority?.(scope.provider, 'reset-boundary')
-+          ? { provider: scope.provider } : normalizedScope(scope);
-         return [JSON.stringify(normalized), normalized];
+-      const scopes = new Map((next.scopes || []).map((scope) => {
++      const providerWide = new Set();
++      const scopes = new Map((next.scopes || []).flatMap((scope) => {
++        if (deps.providerRefreshPriority?.(scope.provider, 'reset-boundary')) {
++          providerWide.add(scope.provider);
++          return [];
++        }
+         const normalized = normalizedScope(scope);
+-        return [JSON.stringify(normalized), normalized];
++        return [[JSON.stringify(normalized), normalized]];
        }));
++      for (const provider of providerWide) {
++        if (configuredProviders.has(provider)) void refresh({ provider }, 'reset-boundary');
++      }
        for (const scope of scopes.values()) {
-         const provider = providerId(scope.provider);
-         const rows = snapshot.providers.filter((row) => row.provider === provider);
-         const strongIdentity = clean(scope.accountKey || scope.accountEmail || scope.accountName);
--        if (!configuredProviders.has(provider) || (provider !== 'muse' && rows.length > 1 && !strongIdentity)) continue;
-+        if (!configuredProviders.has(provider) || (provider !== 'muse' && rows.length > 1 && !strongIdentity
-+          && !deps.providerRefreshPriority?.(provider, 'reset-boundary'))) continue;
-         void refresh(scope, 'reset-boundary');
-       }
-       scheduleResetTimer();
-@@ -977,6 +979,20 @@ function createLimitsRuntime(initialOptions = {}, deps = {}) {
+@@ -977,6 +985,20 @@ function createLimitsRuntime(initialOptions = {}, deps = {}) {
      const identityKey = scopeIdentityKey(scope);
      const key = accountScoped ? identityKey : `${provider}:*`;
  
@@ -415,7 +420,7 @@ index 01f4778..f14229d 100644
      if (accountScoped) {
        lane.accountRevisions.set(identityKey, (lane.accountRevisions.get(identityKey) || 0) + 1);
        if (lane.active?.intent.key === key) {
-@@ -1004,6 +1020,8 @@ function createLimitsRuntime(initialOptions = {}, deps = {}) {
+@@ -1004,6 +1026,8 @@ function createLimitsRuntime(initialOptions = {}, deps = {}) {
        accountScoped,
        scope: cloneValue(scope),
        reason,

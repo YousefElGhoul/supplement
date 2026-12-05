@@ -7,21 +7,23 @@ upstream=https://github.com/Javis603/token-monitor.git
 revision=084e143a7acd00d088b8ba7ee6c7b115fef8ec5d
 install_dir=${XDG_DATA_HOME:-$HOME/.local/share}/supplement/token-monitor
 dry_run=false
-update=false
+action=install
+usage() { echo "Usage: $0 [--dry-run] [--check-update | --update | --rollback]" >&2; exit 2; }
 while (($#)); do
   case "$1" in
   --dry-run) dry_run=true ;;
-  --update) update=true ;;
-  *) echo "Usage: $0 [--dry-run] [--update]" >&2; exit 2 ;;
+  --check-update|--update|--rollback)
+    [[ $action == install ]] || usage
+    action=${1#--}
+    ;;
+  *) usage ;;
   esac
   shift
 done
 
 if $dry_run; then
   echo "[dry-run] Stow token-monitor and install its headless agent in $install_dir using mise"
-  if $update; then
-    echo '[dry-run] Check upstream main and restart the service only if active and updated'
-  fi
+  echo "[dry-run] Action: $action"
   exit 0
 fi
 
@@ -29,39 +31,90 @@ install_dir=$(realpath -m -- "$install_dir")
 case "$install_dir/" in
   "$repo_dir/"*) echo "Token Monitor must be installed outside $repo_dir" >&2; exit 1 ;;
 esac
-umask 077
-mkdir -p -- "$install_dir"
-exec 9<"$install_dir"
-flock -x 9
-
 current=$install_dir/current
+previous=$install_dir/previous
 installed=
-refresh_patch_changed=false
-patches=("$repo_dir/scripts/configs/token-monitor-refresh.patch" "$repo_dir/scripts/configs/token-monitor-quota.patch")
+release_valid() {
+  local resolved
+  resolved=$(realpath -m -- "$1")
+  [[ -L $1 && ${resolved%/*} == "$install_dir" && ${resolved##*/} == release.* &&
+    -d $1/.git && -f $1/src/agent/agent.js ]]
+}
+
+if [[ $action != check-update ]]; then
+  umask 077
+  mkdir -p -- "$install_dir"
+  exec 9<"$install_dir"
+  flock -x 9
+fi
+
 if [[ -e $current || -L $current ]]; then
-  if [[ ! -L $current || $(realpath -m -- "$current") != "$install_dir"/release.* ||
-    ! -d $current/.git || ! -f $current/src/agent/agent.js ]]; then
+  if ! release_valid "$current"; then
     echo "Refusing to replace an unrecognized installation: $current" >&2
     exit 1
   fi
   installed=$(git -C "$current" rev-parse HEAD)
-  if ! git -C "$current" apply --reverse --check "${patches[1]}" >/dev/null 2>&1; then
-    refresh_patch_changed=true
-  fi
 fi
-if $update; then
+if [[ $action == update || $action == check-update ]]; then
   remote=$(git ls-remote --exit-code "$upstream" refs/heads/main)
   revision=${remote%%$'\t'*}
+  [[ $revision =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid upstream revision' >&2; exit 1; }
 else
   revision=${installed:-$revision}
 fi
+if [[ $action == check-update ]]; then
+  printf 'Installed: %s\nUpstream:  %s\n' "${installed:-none}" "$revision"
+  exit 0
+fi
+
+replace_link() {
+  local target=$1 link=$2 staging
+  staging=$(mktemp -d "$install_dir/link.XXXXXXXX")
+  ln -s -- "$target" "$staging/next"
+  mv -Tf -- "$staging/next" "$link"
+  rmdir -- "$staging"
+}
+
+activate() {
+  local next=$1 old=
+  if [[ -L $current ]]; then old=$(readlink -- "$current"); fi
+  replace_link "$next" "$current"
+  if [[ -n $old ]] && systemctl --user show-environment >/dev/null 2>&1 &&
+      ! systemctl --user try-restart token-monitor.service; then
+    replace_link "$old" "$current"
+    systemctl --user try-restart token-monitor.service || :
+    echo 'Service restart failed; restored the prior release' >&2
+    return 1
+  fi
+  if [[ -n $old ]]; then replace_link "$old" "$previous"; fi
+}
+
+if [[ $action == rollback ]]; then
+  if [[ -z $installed ]] || ! release_valid "$previous" || [[ $previous -ef $current ]]; then
+    echo 'No previous Token Monitor release to restore' >&2
+    exit 1
+  fi
+  activate "$(readlink -- "$previous")"
+  echo "Token Monitor restored: $(git -C "$current" rev-parse HEAD)"
+  exit 0
+fi
+
+patches=("$repo_dir/scripts/configs/token-monitor-refresh.patch" "$repo_dir/scripts/configs/token-monitor-quota.patch")
+patch_digest=$(for patch in "${patches[@]}"; do sha256sum < "$patch"; done | sha256sum)
 
 stow -d "$repo_dir/dotfiles" -t "$HOME" --no-folding token-monitor
 bash "$repo_dir/scripts/configs/install-token-monitor-omarchy.sh"
 
-if [[ $installed != "$revision" || $refresh_patch_changed == true ]]; then
+if systemctl --user show-environment >/dev/null 2>&1; then
+  systemctl --user daemon-reload
+else
+  echo 'No systemd user manager; run systemctl --user daemon-reload from your login session.'
+fi
+
+if [[ $installed != "$revision" || ! -f $current/.supplement-patches ||
+      $(<"$current/.supplement-patches") != "$patch_digest" ]]; then
   candidate=$(mktemp -d "$install_dir/release.XXXXXXXX")
-  trap 'if [[ ! $current -ef $candidate ]]; then rm -rf -- "$candidate" "$candidate.next"; fi' EXIT
+  trap 'if [[ ! $current -ef $candidate ]]; then rm -rf -- "$candidate"; fi' EXIT
   source=$upstream
   if [[ $installed == "$revision" ]]; then source=file://$(realpath -- "$current"); fi
   git clone --quiet --depth 1 --revision "$revision" "$source" "$candidate"
@@ -71,18 +124,9 @@ if [[ $installed != "$revision" || $refresh_patch_changed == true ]]; then
     mise x node -- node scripts/ensure-vendored-tokscale.js
     git apply "${patches[0]}"
     git apply "${patches[1]}"
+    mise x node -- node --check src/agent/agent.js
+    printf '%s\n' "$patch_digest" > .supplement-patches
   )
-  # Publish only a prepared checkout. The running agent can still use the previous one.
-  ln -s -- "${candidate##*/}" "$candidate.next"
-  mv -Tf -- "$candidate.next" "$current"
-fi
-
-if systemctl --user show-environment >/dev/null 2>&1; then
-  systemctl --user daemon-reload
-  if [[ $refresh_patch_changed == true || ( -n $installed && $installed != "$revision" ) ]]; then
-    systemctl --user try-restart token-monitor.service
-  fi
-else
-  echo 'No systemd user manager; run systemctl --user daemon-reload from your login session.'
+  activate "${candidate##*/}"
 fi
 echo "Token Monitor headless agent ready: $current"

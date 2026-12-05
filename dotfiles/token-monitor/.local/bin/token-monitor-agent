@@ -23,6 +23,8 @@ case "$#:${1:-}" in
 esac
 export TOKEN_MONITOR_SECRET
 export MISE_EXEC_AUTO_INSTALL=0
+helper=$HOME/.local/lib/token-monitor/companion.cjs
+if [[ -f $helper ]]; then export TOKEN_MONITOR_COMPANION_HELPER="$helper"; fi
 
 config=${XDG_CONFIG_HOME:-$HOME/.config}/token-monitor
 hub=${TOKEN_MONITOR_HUB_URL:-}

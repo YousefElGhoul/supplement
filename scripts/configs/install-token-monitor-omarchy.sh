@@ -19,52 +19,86 @@ manifest = json.loads((source / "manifest.json").read_text())
 if manifest["id"] != "omarchy.agents":
     raise SystemExit("Unrecognized Omarchy Agents manifest")
 files = {}
+isolated = (target / "collect-usage.sh").is_file()
+if isolated:
+    collector = Path("/usr/bin/omarchy-agent-usage-update").read_text()
+    collector, count = re.subn(r'(?m)^USAGE_DIR="([^\n]+?)/omarchy/agents/usage"$',
+                               r'USAGE_DIR="\1/token-monitor/agents/usage"', collector)
+    if count != 1:
+        raise SystemExit("Unrecognized Omarchy Agents collector output path")
+    # The stock panel owns its own account alerts and account switching.
+    collector, count = re.subn(r"(?ms)^# Fresh limits are when .*?(?=^exit \$status$)", "", collector)
+    if count != 1:
+        raise SystemExit("Unrecognized Omarchy Agents account alert block")
+
+def replace_once(body, old, new, name):
+    if body.count(old) != 1:
+        raise SystemExit(f"Unrecognized Omarchy Agents {name}")
+    return body.replace(old, new, 1)
+
 for name in ("Main.qml", "Panel.qml", "Agent.qml"):
     body = (source / name).read_text()
-    if name in ("Main.qml", "Panel.qml"):
-        if body.count("omarchy-agent-usage-update") != (2 if name == "Main.qml" else 1):
-            raise SystemExit(f"Unrecognized Omarchy Agents refresh paths in {name}")
+    if name == "Main.qml":
+        if isolated:
+            for suffix in ("usage", "order.json"):
+                body = replace_once(body, f'"/omarchy/agents/{suffix}"',
+                                    f'"/token-monitor/agents/{suffix}"', "private panel state")
         helper = str(Path.home() / ".local/bin/token-monitor-omarchy-update")
-        if name == "Main.qml":
-            body = body.replace('"omarchy-agent-usage-update"', json.dumps(helper))
-            timer = 'onTriggered: root.runUpdate(root.nearLimit ? "limits" : "normal")'
-            if timer not in body:
-                raise SystemExit("Unrecognized Omarchy Agents refresh timer")
-            body = body.replace(timer, timer.replace('"limits"', '"cached-limits"'))
-            body = body.replace('if (kind === "limits") command.push("--limits-only")',
-                                'if (kind === "limits" || kind === "cached-limits") command.push("--limits-only")\n'
-                                '    if (kind === "cached-limits") command.push("--hub-only")')
-            body = body.replace('if (kind === "force" || root.pendingUpdateKind === "")',
-                                'if (kind === "force" || root.pendingUpdateKind === "" ||\n'
-                                '          (kind === "limits" && root.pendingUpdateKind !== "force"))')
-        else:
-            body = body.replace("&& omarchy-agent-usage-update", '&& "$HOME/.local/bin/token-monitor-omarchy-update"')
+        body = replace_once(body, 'var command = ["omarchy-agent-usage-update"]',
+                            f'var command = [{json.dumps(helper)}]', "refresh command")
+        timer = 'onTriggered: root.runUpdate(root.nearLimit ? "limits" : "normal")'
+        body = replace_once(body, timer, timer.replace('"limits"', '"cached-limits"'), "refresh timer")
+        body = replace_once(body, 'if (kind === "limits") command.push("--limits-only")',
+                            'if (kind === "limits" || kind === "cached-limits") command.push("--limits-only")\n'
+                            '    if (kind === "cached-limits") command.push("--hub-only")', "refresh flags")
+        body = replace_once(body, 'if (kind === "force" || root.pendingUpdateKind === "")',
+                            'if (kind === "force" || root.pendingUpdateKind === "" ||\n'
+                            '          (kind === "limits" && root.pendingUpdateKind !== "force"))', "refresh priority")
     if name == "Panel.qml":
-        body = body.replace('ipcTarget: "omarchy.agents"', 'ipcTarget: "ghoul.token-monitor-agents"')
-        # Remove the starter section, including its separator and keyboard stops.
-        for pattern in (
-            r'^      if \(!blankSlate\) \{\n        var tiles = \[\]\n[^\n]*starterPrompts[^\n]*\n        rows.push\(tiles\)\n      \}\n',
-            r'^  // A few ways into making Omarchy your own,.*?\n(?=  function renameAccount\b)',
-            r'^    else if \(target.kind === "starter"\)[^\n]*\n',
-            r'^          // ---------- Make something ----------\n.*?(?=^          Text \{)',
-            r'^  // A starter: its glyph.*?(?=^  // The tinted square in the hero)',
-        ):
-            body = re.sub(pattern, "", body, flags=re.MULTILINE | re.DOTALL)
-        if re.search(r'makeSomethingCool|starterPrompts|StarterTile|startPrompt|"starter"', body):
-            raise SystemExit("Unrecognized Omarchy Agents starter section")
-        body = body.replace(
-            "  // header, its Sign-in required link or switchable accounts, and the starter\n"
-            "  // tiles, or the agents to add while picking one. Up and down change rows, left and right move along one.",
-            "  // header and its sign-in or account controls, or the agents to add while picking one.\n"
-            "  // Up and down change rows; left and right move along one.",
-        )
+        body = replace_once(body, 'ipcTarget: "omarchy.agents"', 'ipcTarget: "ghoul.token-monitor-agents"', "IPC target")
+        if 'moduleName: "omarchy.agents"' in body:
+            body = replace_once(body, 'moduleName: "omarchy.agents"',
+                                'moduleName: "ghoul.token-monitor-agents"', "module name")
+        if isolated:
+            body = replace_once(body, 'text: "󱚣"', 'text: "󰄨"', "bar icon")
+            body = replace_once(body, 'Commons.I18n.t("agents.title")', '"Token Monitor"', "panel title")
+        for command in ('&& omarchy-agent-usage-update --limits-only "$1"',
+                        '&& { omarchy-agent-usage-update --force kimi || true; }'):
+            if command in body:
+                body = replace_once(body, command, command.replace(
+                    "omarchy-agent-usage-update", '"$HOME/.local/bin/token-monitor-omarchy-update"'), "panel refresh")
+        if "readonly property bool starterShown:" in body:
+            body, count = re.subn(r'(?m)^  readonly property bool starterShown: [^\n]+$',
+                                  '  readonly property bool starterShown: false', body)
+            if count != 1:
+                raise SystemExit("Unrecognized Omarchy Agents starter visibility")
+        else:
+            # Older panels have no shared visibility binding.
+            for pattern in (
+                r'^      if \(!blankSlate\) \{\n        var tiles = \[\]\n[^\n]*starterPrompts[^\n]*\n        rows.push\(tiles\)\n      \}\n',
+                r'^  // A few ways into making Omarchy your own,.*?\n(?=  function renameAccount\b)',
+                r'^    else if \(target.kind === "starter"\)[^\n]*\n',
+                r'^          // ---------- Make something ----------\n.*?(?=^          Text \{)',
+                r'^  // A starter: its glyph.*?(?=^  // The tinted square in the hero)',
+            ):
+                body = re.sub(pattern, "", body, flags=re.MULTILINE | re.DOTALL)
+            if re.search(r'makeSomethingCool|starterPrompts|StarterTile|startPrompt|"starter"', body):
+                raise SystemExit("Unrecognized Omarchy Agents starter section")
         # Hub account IDs are not Omarchy account registry IDs.
-        for function, args in (("renameAccount", "p, account, label"),
-                               ("useAccount", "p, account"), ("setSwitchMode", "p, mode")):
+        actions = [("renameAccount", "p, account, label"), ("useAccount", "p, account")]
+        if "function setSwitchMode" in body or "omarchy-agent-account-mode" in body:
+            actions.append(("setSwitchMode", "p, mode"))
+        for function, args in actions:
             signature = f"function {function}({args}) {{"
-            if signature not in body:
-                raise SystemExit(f"Unrecognized Omarchy account action: {function}")
-            body = body.replace(signature, signature + '\n    if (p && (p.providerId === "claude" || p.providerId === "codex")) return')
+            body = replace_once(body, signature, signature +
+                                '\n    if (p && ["claude", "codex", "opencode"].indexOf(p.providerId) >= 0) return', function)
+        if '"run-line", line.providerId' in body:
+            check = 'if (command[1] === "--agent" && line.account && !line.account.active)'
+            body = replace_once(body, check, check[:-1] +
+                                ' && ["claude", "codex", "opencode"].indexOf(line.providerId) < 0)', "launch account switch")
+    executable = "\n".join(line for line in body.splitlines() if not line.lstrip().startswith("//"))
+    if "omarchy-agent-usage-update" in executable:
+        raise SystemExit(f"Unrecognized Omarchy Agents refresh path in {name}")
     files[name] = body
 
 def save(path, text):
@@ -76,6 +110,9 @@ target.mkdir(parents=True, exist_ok=True)
 assets = target / "assets"
 if not assets.exists():
     assets.symlink_to(source / "assets", target_is_directory=True)
+if isolated:
+    save(target / "collect-usage.sh", collector)
+    manifest["name"] = manifest["barWidget"]["displayName"] = "Token Monitor"
 for name, body in files.items():
     save(target / name, body)
 manifest["id"] = target.name
@@ -83,7 +120,7 @@ manifest["barWidget"]["aliases"] = []
 save(target / "manifest.json", json.dumps(manifest, indent=2) + "\n")
 
 layout = home / "shell.json"
-if layout.is_file():
+if layout.is_file() and not isolated:
     # Swap only the widget ID; preserve the user's live layout and settings.
     body = layout.read_text()
     updated = re.sub(r'("id"\s*:\s*)"omarchy\.agents"', r'\1"ghoul.token-monitor-agents"', body)

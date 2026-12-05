@@ -4,6 +4,7 @@
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -89,6 +90,50 @@ class TokenMonitorTests(unittest.TestCase):
         ):
             module["request_refresh"](True)
 
+    def test_omarchy_patches_executable_paths_and_rejects_an_unknown_command(self):
+        source = self.root / "upstream"
+        source.mkdir()
+        (source / "manifest.json").write_text(
+            '{"id":"omarchy.agents","barWidget":{"aliases":[]}}'
+        )
+        main = """// omarchy-agent-usage-update is documented here
+onTriggered: root.runUpdate(root.nearLimit ? "limits" : "normal")
+var command = ["omarchy-agent-usage-update"]
+if (kind === "limits") command.push("--limits-only")
+if (kind === "force" || root.pendingUpdateKind === "") root.pendingUpdateKind = kind
+"""
+        (source / "Main.qml").write_text(main)
+        (source / "Panel.qml").write_text("""
+  ipcTarget: "omarchy.agents"
+  readonly property bool starterShown: indexShown && starterAgentReady
+  function renameAccount(p, account, label) {}
+  function useAccount(p, account) {}
+""")
+        (source / "Agent.qml").touch()
+        installer = INSTALLER.with_name("install-token-monitor-omarchy.sh").read_text()
+        installer = installer.replace(
+            "/usr/share/omarchy/shell/plugins/agents", str(source)
+        )
+        target = (
+            Path(self.env["XDG_CONFIG_HOME"])
+            / "omarchy/plugins/ghoul.token-monitor-agents"
+        )
+        result = subprocess.run(
+            ["bash"], input=installer, env=self.env, text=True, capture_output=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        patched = (target / "Main.qml").read_text()
+        self.assertIn("token-monitor-omarchy-update", patched)
+        self.assertIn('command.push("--hub-only")', patched)
+        (source / "Main.qml").write_text(
+            main + 'var other = ["omarchy-agent-usage-update"]\n'
+        )
+        result = subprocess.run(
+            ["bash"], input=installer, env=self.env, text=True, capture_output=True
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((target / "Main.qml").read_text(), patched)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(dir="/tmp/opencode")
         self.addCleanup(temp.cleanup)
@@ -117,7 +162,6 @@ class TokenMonitorTests(unittest.TestCase):
 case "$1" in
   -C)
     if [[ "$3" == rev-parse ]]; then cat "$2/revision"; fi
-    if [[ "$3" == apply && "$4" == --reverse && ${PATCH_CHANGED:-0} == 1 ]]; then exit 1; fi
     ;;
   ls-remote) printf '%s\\trefs/heads/main\\n' "$NEXT_REVISION" ;;
   clone)
@@ -131,7 +175,7 @@ case "$1" in
 esac
 """,
             "mise": "[[ ${FAIL_MISE:-0} != 1 ]]",
-            "systemctl": ":",
+            "systemctl": '[[ "$*" != *try-restart* || ${FAIL_RESTART:-0} != 1 ]]',
             "stow": ":",
         }
         for command, body in mocks.items():
@@ -142,9 +186,9 @@ esac
             )
             stub.chmod(0o755)
 
-    def install(self, *args, **env):
+    def install(self, *args, installer=INSTALLER, **env):
         return subprocess.run(
-            ["bash", str(INSTALLER), *args],
+            ["bash", str(installer), *args],
             env={**self.env, **env},
             capture_output=True,
             text=True,
@@ -224,17 +268,46 @@ esac
         self.assertEqual(self.history.read_text(), "preserve me")
 
     def test_patch_upgrade_builds_new_release_without_touching_installed_files(self):
-        self.assertEqual(self.install().returncode, 0)
+        configs = self.root / "repo/scripts/configs"
+        configs.mkdir(parents=True)
+        for name in (
+            "install-token-monitor.sh",
+            "install-token-monitor-omarchy.sh",
+            "token-monitor-refresh.patch",
+            "token-monitor-quota.patch",
+        ):
+            shutil.copyfile(INSTALLER.parent / name, configs / name)
+        installer = configs / INSTALLER.name
+        self.assertEqual(self.install(installer=installer).returncode, 0)
         original = self.current.resolve()
         original_agent = original / "src/agent/agent.js"
         original_agent.write_text("local change")
-        result = self.install(PATCH_CHANGED="1")
+        with (configs / "token-monitor-refresh.patch").open("a") as patch:
+            patch.write("\n")
+        result = self.install(installer=installer)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotEqual(self.current.resolve(), original)
         self.assertEqual(original_agent.read_text(), "local change")
         self.assertEqual(
             (self.current / "revision").read_text().strip(), FIRST_REVISION
         )
+
+    def test_check_and_rollback_keep_active_release_on_failure(self):
+        revision = "b" * 40
+        self.assertEqual(self.install().returncode, 0)
+        original = self.current.resolve()
+        result = self.install("--check-update", NEXT_REVISION=revision)
+        self.assertIn(revision, result.stdout)
+        self.assertEqual(self.current.resolve(), original)
+        result = self.install("--update", NEXT_REVISION=revision, FAIL_RESTART="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.current.resolve(), original)
+        self.assertEqual(self.install("--update", NEXT_REVISION=revision).returncode, 0)
+        self.assertNotEqual(self.current.resolve(), original)
+        self.assertEqual(self.install("--rollback").returncode, 0)
+        self.assertEqual(self.current.resolve(), original)
+        self.assertEqual(self.secret.read_text(), "preserve me")
+        self.assertEqual(self.history.read_text(), "preserve me")
 
 
 if __name__ == "__main__":

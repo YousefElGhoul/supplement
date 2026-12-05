@@ -37,9 +37,9 @@ not synced.
 Claude and Codex quota checks share a private persisted cache and respect rate
 limit cooldowns. Opening the managed Omarchy Agents panel or pressing Herdr's
 refresh button asks the agent for a fresh limits-only reading, at most once
-every 15 seconds, before reading the Hub. Omarchy still collects unrelated
-providers normally. Manage Claude and Codex sign-ins in their CLIs, not via
-Omarchy's quota rows.
+every 15 seconds for Claude and Codex, before reading the Hub. Omarchy reads
+OpenCode from the Hub too and still collects unrelated providers normally.
+Manage these providers' sign-ins in their CLIs, not via Omarchy's quota rows.
 
 An exhausted account with a confirmed zero reset-credit balance reuses its
 last quota reading until the blocking windows reset. Codex checks credits
@@ -65,17 +65,49 @@ systemctl --user restart token-monitor.service
 systemctl --user disable --now token-monitor.service  # Stop without deleting history
 ```
 
+## Companion Worker (optional)
+
+Put the deployed companion's HTTPS origin in
+`${XDG_CONFIG_HOME:-$HOME/.config}/token-monitor/companion-url`. Put its
+`AGENT_TOKEN` in `companion-agent-token` beside it and set that file to mode
+`0600`. Restart the agent to read the new settings. Keep the existing Hub
+credential unchanged.
+
+After successful Hub ingest the agent wakes the Worker when quota observations
+change. The agent also checks the Worker's phone refresh queue every 30 seconds.
+The queue check does not query providers. A pending request uses the same
+limits-only Unix socket as the desktop clients and observes provider cooldowns.
+The laptop can be behind NAT; no inbound listener is required.
+
+### Provider event investigation
+
+- Codex CLI 0.174.0's generated App Server schema includes
+  `account/rateLimits/updated`. Its sparse payload is available on a connected
+  App Server's event stream; an independently started server is not a
+  documented subscription to existing CLI sessions. The agent still uses its
+  existing provider path and fallback read.
+- Claude Code 2.1.337 and the [status-line contract](https://code.claude.com/docs/en/statusline)
+  expose optional quota percentages and reset times, without an observation
+  timestamp. A redraw cannot safely replace a known provider observation.
+- OpenCode 2.4.5 contains `session.usage.updated` and the experimental usage
+  limits read. The [v2 API](https://opencode.ai/docs/api) distinguishes the
+  session usage stream from subscription-quota readings. No extra
+  provider checks are triggered by session events.
+
 ## Updates
 
 Fresh installs use a tested upstream revision; rerunning setup leaves the
-installed revision alone. To check upstream and update explicitly:
+installed revision alone and rebuilds it if any patch changes:
 
 ```bash
+./scripts/configs/install-token-monitor.sh --check-update
 ./scripts/configs/install-token-monitor.sh --update
+./scripts/configs/install-token-monitor.sh --rollback
 ```
 
 Updates prepare a new checkout and verify its pinned scanner before switching
 `${XDG_DATA_HOME:-$HOME/.local/share}/supplement/token-monitor/current`.
-Failed preparation leaves the running release in place. A successful update
-restarts the service only if it was running. Previous checkouts, credentials,
-and usage history are retained.
+Failed preparation leaves the running release in place, and a failed restart
+restores the prior release. Rollback switches to the previous prepared checkout
+and restarts the service if it was running. Credentials and usage history live
+outside release directories and remain in place.

@@ -11,10 +11,12 @@ import subprocess
 import sys
 import tempfile
 
-MIGRATED = {"claude": "Claude Code", "codex": "Codex"}
+MIGRATED = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode"}
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "token-monitor"
 REFRESH = Path.home() / ".local/bin/token-monitor-refresh"
+COLLECTOR = CONFIG.parent / "omarchy/plugins/ghoul.token-monitor-agents/collect-usage.sh"
+USAGE_DIR = STATE / ("token-monitor" if COLLECTOR.is_file() else "omarchy") / "agents/usage"
 
 
 def project(provider, name, rows, periods=None):
@@ -42,9 +44,10 @@ def project(provider, name, rows, periods=None):
                              stale=row.get("stale") is True or row.get("status") != "ok",
                              usageStatusText="Quota check rate limited" if row.get("status") == "sourceRateLimited" else ""))
     first = accounts[0] if accounts else {}
-    client = "codex" if provider == "codex" else provider
-    tokens = ((periods or {}).get("today", {}).get("clients") or {}).get(client)
-    return dict(schemaVersion=1, id=provider, name=name, ready=True, tierLabel=first.get("plan") or "Hub quota",
+    tokens = ((periods or {}).get("today", {}).get("clients") or {}).get(provider)
+    ready = provider != "opencode" or bool(tokens) or any(
+        row.get("status") != "notConfigured" for row in rows)
+    return dict(schemaVersion=1, id=provider, name=name, ready=ready, tierLabel=first.get("plan") or "Hub quota",
                 todayTotalTokens=tokens or 0, hasLocalStats=isinstance(tokens, (int, float)),
                 hasPromptStats=False, limits=first.get("limits", []),
                 resetCredits=first.get("resetCredits"),
@@ -54,11 +57,10 @@ def project(provider, name, rows, periods=None):
 
 
 def write_record(provider, record):
-    directory = STATE / "omarchy/agents/usage"
-    directory.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=directory, mode="w", delete=False) as file:
+    USAGE_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=USAGE_DIR, mode="w", delete=False) as file:
         json.dump(record, file, allow_nan=False)
-    os.replace(file.name, directory / f"{provider}.json")
+    os.replace(file.name, USAGE_DIR / f"{provider}.json")
 
 
 def request_refresh(limits_only):
@@ -99,7 +101,7 @@ def update_hub(targets, refresh):
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         for provider in targets:
             try:
-                record = json.loads((STATE / f"omarchy/agents/usage/{provider}.json").read_text())
+                record = json.loads((USAGE_DIR / f"{provider}.json").read_text())
             except (OSError, ValueError):
                 record = project(provider, MIGRATED[provider], [])
             record.update(limitsStale=True, usageStatusText="Token Monitor Hub unavailable")
@@ -138,7 +140,8 @@ def main(args):
         hub = pool.submit(update_hub, targets, refresh)
         status = 0
         if not selected or selected - MIGRATED.keys() - excluded:
-            command = ["/usr/bin/omarchy-agent-usage-update", *flags]
+            collector = ["bash", str(COLLECTOR)] if COLLECTOR.is_file() else ["/usr/bin/omarchy-agent-usage-update"]
+            command = [*collector, *flags]
             for provider in sorted(excluded | MIGRATED.keys()):
                 command.extend(("--except", provider))
             status = subprocess.run([*command, *(selected - MIGRATED.keys())]).returncode
