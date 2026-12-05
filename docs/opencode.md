@@ -10,6 +10,37 @@ Check the shared service with `opencode service status` and
 run `opencode pair --remote` and scan the one-time QR code in the app. OpenCode
 asks for approval before it first enables remote access through OpenTunnel.
 
+## Plugins
+
+Supplement's OpenCode dotfiles include Jevvy Permissions and
+`opencode-mobile-notifications`. Deploy them with `./scripts/stow.sh`, then run
+`opencode plugin list` to check that both are loaded. The mobile notifications
+plugin sends encrypted alerts to the paired iOS app when a session finishes or
+needs input.
+
+### Jevvy Permissions
+
+Jevvy reviews shell commands that reach Supplement's default shell `ask` rule.
+It can approve harmless commands; uncertain requests still prompt. Explicit
+allows, denies, and non-shell permissions continue through OpenCode as usual.
+Jevvy sends the full command to OpenCode Zen for review, so avoid putting
+secrets in shell command arguments.
+
+Supplement uses `jev-1.13-free`, the limited-time free Zen model. Create an
+[OpenCode Console API key](https://opencode.ai/docs/en/zen/#jev) and run this
+from the Supplement checkout:
+
+```bash
+python3 scripts/configs/jevvy-key.py
+```
+
+Paste the key at the hidden prompt. Jevvy needs an API key even if OpenCode is
+already signed in through OAuth. The script saves the key to the gitignored
+`dotfiles/opencode/.config/opencode/jevvy.env`, sets `OPENCODE_API_KEY` in
+OpenCode's private service settings, restarts the service, and checks Jevvy's
+status. Both files are written with owner-only permissions. To reapply a saved
+key, run the script again and press Enter at the prompt.
+
 ## Upgrading an existing Supplement installation
 
 In a Bash shell that loaded the old wrapper, run `unset -f opencode` before
@@ -25,7 +56,7 @@ running the migration commands below.
    Read secret values without printing them or entering them literally in shell history.
    The old `OPENCODE_PASSWORD` was for the foreground listener; the native service
    manages its own password. Keep its existing password to preserve mobile pairings.
-   If you changed service settings, run `opencode service start` to apply them.
+   If you changed service settings, run `opencode service restart` to apply them.
 3. Verify the native service, existing sessions (`opencode session list` in a
    project), and MCP status (`opencode mcp list`). Then run
    `systemctl --user disable --now opencode.service` while the old unit is still

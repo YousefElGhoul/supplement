@@ -1,0 +1,10 @@
+{
+  "$schema": "https://raw.githubusercontent.com/PanAchy/jevvy/main/config.schema.json",
+  "provider": "zen",
+  "providers": {
+    "zen": {
+      "model": "jev-1.13-free",
+      "opencodeCredential": "opencode"
+    }
+  }
+}

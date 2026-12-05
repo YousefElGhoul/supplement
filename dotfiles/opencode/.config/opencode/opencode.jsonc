@@ -123,5 +123,9 @@
   "provider": {
     "openai": {},
     "opencode": {}
-  }
+  },
+  "plugins": [
+    "opencode-mobile-notifications",
+    "@jevvy/permissions@0.10.0"
+  ]
 }
