@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 
 
-SCRIPT = Path(__file__).parents[1] / "stow.sh"
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts/stow.sh"
 
 
 def deploy(repo, home, dry_run=False, path=None):
@@ -29,6 +30,32 @@ def deploy(repo, home, dry_run=False, path=None):
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_opencode_uses_the_native_service(self):
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as temp:
+            home = Path(temp)
+            cli = home / ".local/bin/opencode"
+            cli.parent.mkdir(parents=True)
+            cli.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            cli.chmod(0o755)
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    'source "$1"; opencode --continue',
+                    "_",
+                    str(REPO / "dotfiles/bash/.config/bash/supplement.sh"),
+                ],
+                env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(result.stdout, "--continue\n")
+        units = REPO / "dotfiles"
+        self.assertEqual(
+            list(units.glob("*/.config/systemd/user/opencode.service")), []
+        )
+
     def test_conflicts_dry_run_and_idempotence(self):
         with tempfile.TemporaryDirectory(dir="/tmp/opencode") as temp:
             root = Path(temp)
@@ -39,7 +66,7 @@ class DeploymentTests(unittest.TestCase):
             target.mkdir(parents=True)
             for name in ("cli.json", "wrong", "broken"):
                 (source / name).write_text("repository")
-            (source / "server.env").write_text("never deploy")
+            (source / "github-pat.env").write_text("never deploy")
             (target / "cli.json").write_text("local")
             (target / "cli.json.bak").write_text("old backup")
             (target / "tui.jsonc").write_text("legacy")
@@ -68,7 +95,7 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(outside.read_text(), "do not touch")
             self.assertEqual((target / "cli.json.bak").read_text(), "old backup")
             self.assertEqual((target / "service.json").read_text(), "local state")
-            self.assertFalse((target / "server.env").exists())
+            self.assertFalse((target / "github-pat.env").exists())
 
     def test_parent_link_and_directory_conflicts(self):
         with tempfile.TemporaryDirectory(dir="/tmp/opencode") as temp:
@@ -189,7 +216,9 @@ class DeploymentTests(unittest.TestCase):
             (fake / "stow").chmod(0o755)
             with (
                 patch.dict(os.environ, {"XDG_STATE_HOME": str(root / "state")}),
-                self.assertRaisesRegex(RuntimeError, "original config root was restored"),
+                self.assertRaisesRegex(
+                    RuntimeError, "original config root was restored"
+                ),
             ):
                 deploy(repo, home, path=fake)
             self.assertFalse(target.is_symlink())

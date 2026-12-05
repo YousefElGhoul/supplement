@@ -16,7 +16,7 @@ STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "token-monitor"
 REFRESH = Path.home() / ".local/bin/token-monitor-refresh"
 COLLECTOR = CONFIG.parent / "omarchy/plugins/ghoul.token-monitor-agents/collect-usage.sh"
-USAGE_DIR = STATE / ("token-monitor" if COLLECTOR.is_file() else "omarchy") / "agents/usage"
+USAGE_DIR = STATE / "token-monitor/agents/usage"
 
 
 def project(provider, name, rows, periods=None):
@@ -140,8 +140,7 @@ def main(args):
         hub = pool.submit(update_hub, targets, refresh)
         status = 0
         if not selected or selected - MIGRATED.keys() - excluded:
-            collector = ["bash", str(COLLECTOR)] if COLLECTOR.is_file() else ["/usr/bin/omarchy-agent-usage-update"]
-            command = [*collector, *flags]
+            command = ["bash", str(COLLECTOR), *flags]
             for provider in sorted(excluded | MIGRATED.keys()):
                 command.extend(("--except", provider))
             status = subprocess.run([*command, *(selected - MIGRATED.keys())]).returncode

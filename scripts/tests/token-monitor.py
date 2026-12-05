@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the Token Monitor installer without using the network or user services."""
 
+import json
 import os
 from pathlib import Path
 import runpy
@@ -19,6 +20,7 @@ FIRST_REVISION = "084e143a7acd00d088b8ba7ee6c7b115fef8ec5d"
 OMARCHY_ADAPTER = (
     REPO / "dotfiles/token-monitor/.local/bin/token-monitor-omarchy-update"
 )
+STOCK_COLLECTOR = Path("/usr/bin/omarchy-agent-usage-update")
 
 
 class TokenMonitorTests(unittest.TestCase):
@@ -99,21 +101,34 @@ class TokenMonitorTests(unittest.TestCase):
         main = """// omarchy-agent-usage-update is documented here
 onTriggered: root.runUpdate(root.nearLimit ? "limits" : "normal")
 var command = ["omarchy-agent-usage-update"]
+property string usageDir: home + "/omarchy/agents/usage"
+property string orderPath: home + "/omarchy/agents/order.json"
 if (kind === "limits") command.push("--limits-only")
 if (kind === "force" || root.pendingUpdateKind === "") root.pendingUpdateKind = kind
 """
         (source / "Main.qml").write_text(main)
         (source / "Panel.qml").write_text("""
   ipcTarget: "omarchy.agents"
+  moduleName: "omarchy.agents"
+  manageIpc: false
+  text: "󱚣"
+  title: Commons.I18n.t("agents.title")
   readonly property bool starterShown: indexShown && starterAgentReady
-  function renameAccount(p, account, label) {}
-  function useAccount(p, account) {}
+  function renameAccount(p, account, label) { Util.execArgv(["omarchy-agent-account-rename", label]) }
+  function useAccount(p, account) { Util.execArgv(["omarchy-agent-account-use", account]) }
+  function addAccount(p) { Util.execArgv(["omarchy-agent-account-add", p]) }
 """)
         (source / "Agent.qml").touch()
+        collector = source / "collector"
+        collector.write_text(
+            'USAGE_DIR="$HOME/.local/state/omarchy/agents/usage"\n'
+            "# Fresh limits are when an account near a limit gets announced.\n"
+            "exit $status\n"
+        )
         installer = INSTALLER.with_name("install-token-monitor-omarchy.sh").read_text()
         installer = installer.replace(
             "/usr/share/omarchy/shell/plugins/agents", str(source)
-        )
+        ).replace("/usr/bin/omarchy-agent-usage-update", str(collector))
         target = (
             Path(self.env["XDG_CONFIG_HOME"])
             / "omarchy/plugins/ghoul.token-monitor-agents"
@@ -147,6 +162,7 @@ if (kind === "force" || root.pendingUpdateKind === "") root.pendingUpdateKind = 
             "HOME": str(home),
             "XDG_DATA_HOME": str(self.root / "data"),
             "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_STATE_HOME": str(self.root / "state"),
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "CALLS": str(self.log),
         }
@@ -193,6 +209,71 @@ esac
             capture_output=True,
             text=True,
         )
+
+    @unittest.skipUnless(STOCK_COLLECTOR.is_file(), "requires installed Omarchy")
+    def test_omarchy_usage_isolation(self):
+        state = Path(self.env["XDG_STATE_HOME"])
+        stock = state / "omarchy/agents/usage"
+        private = state / "token-monitor/agents/usage"
+        layout = Path(self.env["XDG_CONFIG_HOME"]) / "omarchy/shell.json"
+        layout.parent.mkdir(parents=True)
+        layout.write_text('{"bar":{"layout":{"right":[{"id":"omarchy.agents"}]}}}\n')
+        stock.mkdir(parents=True)
+        (stock / "claude.json").write_text('{"id":"claude","todayTotalTokens":42}\n')
+        (stock.parent / "order.json").write_text('["claude"]\n')
+        for _ in range(2):
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"omarchy.agents"', layout.read_text())
+        self.assertEqual((private.parent / "order.json").read_text(), '["claude"]\n')
+
+        plugin = layout.parent / "plugins/ghoul.token-monitor-agents"
+        manifest = json.loads((plugin / "manifest.json").read_text())
+        self.assertEqual(manifest["name"], "Token Monitor")
+        self.assertEqual(manifest["barWidget"]["displayName"], "Token Monitor")
+        panel = (plugin / "Panel.qml").read_text()
+        self.assertIn('text: "󰄨"', panel)
+        self.assertRegex(panel, r'(?:title:|:)\s*"Token Monitor"')
+        self.assertIn(
+            '"/token-monitor/agents/usage"', (plugin / "Main.qml").read_text()
+        )
+        shim = plugin / "bin/omarchy-agent-usage-update"
+        shim.readlink().parent.mkdir(parents=True)
+        shim.readlink().symlink_to(OMARCHY_ADAPTER)
+        omarchy = self.root / "omarchy"
+        collectors = omarchy / "bin"
+        collectors.mkdir(parents=True)
+        provider = collectors / "omarchy-agent-usage-grok"
+        provider.write_text("#!/bin/sh\nprintf '%s\\n' '{\"id\":\"grok\"}'\n")
+        provider.chmod(0o755)
+        accounts = stock.parent / "accounts"
+        accounts.mkdir()
+        (accounts / "grok.json").write_text("{}")
+        account_state = collectors / "omarchy-agent-account-state"
+        account_state.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n')
+        account_state.chmod(0o755)
+        env = {**self.env, "OMARCHY_PATH": str(omarchy)}
+
+        # With no Hub configured, the fallback keeps private records only.
+        (private / "claude.json").write_text('{"id":"claude","todayTotalTokens":5}\n')
+        subprocess.run([str(shim)], env=env, check=True)
+        self.assertEqual(
+            json.loads((private / "grok.json").read_text()), {"id": "grok"}
+        )
+        self.assertFalse((stock / "grok.json").exists())
+        self.assertNotRegex(self.log.read_text(), r"(?m)^(?:autoswitch|alert) grok$")
+        private_claude = json.loads((private / "claude.json").read_text())
+        self.assertEqual(private_claude["todayTotalTokens"], 5)
+        self.assertTrue(private_claude["limitsStale"])
+        self.assertEqual(
+            json.loads((stock / "claude.json").read_text())["todayTotalTokens"], 42
+        )
+
+        (private / "grok.json").unlink()
+        subprocess.run([str(STOCK_COLLECTOR), "grok"], env=env, check=True)
+        self.assertTrue((stock / "grok.json").exists())
+        self.assertFalse((private / "grok.json").exists())
+        self.assertRegex(self.log.read_text(), r"(?m)^(?:autoswitch|alert) grok$")
 
     def test_dry_run_never_calls_external_install_tools(self):
         result = self.install("--dry-run", "--update")

@@ -19,17 +19,17 @@ manifest = json.loads((source / "manifest.json").read_text())
 if manifest["id"] != "omarchy.agents":
     raise SystemExit("Unrecognized Omarchy Agents manifest")
 files = {}
-isolated = (target / "collect-usage.sh").is_file()
-if isolated:
-    collector = Path("/usr/bin/omarchy-agent-usage-update").read_text()
-    collector, count = re.subn(r'(?m)^USAGE_DIR="([^\n]+?)/omarchy/agents/usage"$',
-                               r'USAGE_DIR="\1/token-monitor/agents/usage"', collector)
-    if count != 1:
-        raise SystemExit("Unrecognized Omarchy Agents collector output path")
-    # The stock panel owns its own account alerts and account switching.
-    collector, count = re.subn(r"(?ms)^# Fresh limits are when .*?(?=^exit \$status$)", "", collector)
-    if count != 1:
-        raise SystemExit("Unrecognized Omarchy Agents account alert block")
+helper = Path.home() / ".local/bin/token-monitor-omarchy-update"
+state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+collector = Path("/usr/bin/omarchy-agent-usage-update").read_text()
+collector, count = re.subn(r'(?m)^USAGE_DIR="([^\n]+?)/omarchy/agents/usage"$',
+                           r'USAGE_DIR="\1/token-monitor/agents/usage"', collector)
+if count != 1:
+    raise SystemExit("Unrecognized Omarchy Agents collector output path")
+# The stock panel owns its own account alerts and account switching.
+collector, count = re.subn(r"(?ms)^# Fresh limits are when .*?(?=^exit \$status$)", "", collector)
+if count != 1:
+    raise SystemExit("Unrecognized Omarchy Agents account alert block")
 
 def replace_once(body, old, new, name):
     if body.count(old) != 1:
@@ -39,13 +39,11 @@ def replace_once(body, old, new, name):
 for name in ("Main.qml", "Panel.qml", "Agent.qml"):
     body = (source / name).read_text()
     if name == "Main.qml":
-        if isolated:
-            for suffix in ("usage", "order.json"):
-                body = replace_once(body, f'"/omarchy/agents/{suffix}"',
-                                    f'"/token-monitor/agents/{suffix}"', "private panel state")
-        helper = str(Path.home() / ".local/bin/token-monitor-omarchy-update")
+        for suffix in ("usage", "order.json"):
+            body = replace_once(body, f'"/omarchy/agents/{suffix}"',
+                                f'"/token-monitor/agents/{suffix}"', "private panel state")
         body = replace_once(body, 'var command = ["omarchy-agent-usage-update"]',
-                            f'var command = [{json.dumps(helper)}]', "refresh command")
+                            f'var command = [{json.dumps(str(helper))}]', "refresh command")
         timer = 'onTriggered: root.runUpdate(root.nearLimit ? "limits" : "normal")'
         body = replace_once(body, timer, timer.replace('"limits"', '"cached-limits"'), "refresh timer")
         body = replace_once(body, 'if (kind === "limits") command.push("--limits-only")',
@@ -56,12 +54,20 @@ for name in ("Main.qml", "Panel.qml", "Agent.qml"):
                             '          (kind === "limits" && root.pendingUpdateKind !== "force"))', "refresh priority")
     if name == "Panel.qml":
         body = replace_once(body, 'ipcTarget: "omarchy.agents"', 'ipcTarget: "ghoul.token-monitor-agents"', "IPC target")
-        if 'moduleName: "omarchy.agents"' in body:
-            body = replace_once(body, 'moduleName: "omarchy.agents"',
-                                'moduleName: "ghoul.token-monitor-agents"', "module name")
-        if isolated:
-            body = replace_once(body, 'text: "󱚣"', 'text: "󰄨"', "bar icon")
-            body = replace_once(body, 'Commons.I18n.t("agents.title")', '"Token Monitor"', "panel title")
+        body = replace_once(body, 'moduleName: "omarchy.agents"',
+                            'moduleName: "ghoul.token-monitor-agents"', "module name")
+        body = replace_once(body, 'text: "󱚣"', 'text: "󰄨"', "bar icon")
+        body = replace_once(body, 'Commons.I18n.t("agents.title")', '"Token Monitor"', "panel title")
+        # Account commands can invoke the collector; keep their output private too.
+        account_path = json.dumps(f"PATH={target / 'bin'}:")
+        body = replace_once(body, "  manageIpc: false", "  manageIpc: false\n"
+                            f'  readonly property string accountPath: {account_path} + Quickshell.env("PATH")',
+                            "account command path")
+        for command in ("add", "rename", "use"):
+            prefix = f'["omarchy-agent-account-{command}",'
+            if prefix not in body:
+                raise SystemExit(f"Unrecognized Omarchy Agents account command: {command}")
+            body = body.replace(prefix, f'["env", root.accountPath, "omarchy-agent-account-{command}",')
         for command in ('&& omarchy-agent-usage-update --limits-only "$1"',
                         '&& { omarchy-agent-usage-update --force kimi || true; }'):
             if command in body:
@@ -106,25 +112,27 @@ def save(path, text):
         file.write(text)
     os.replace(file.name, path)
 
-target.mkdir(parents=True, exist_ok=True)
+state_dir = state / "token-monitor/agents"
+(state_dir / "usage").mkdir(parents=True, exist_ok=True)
+stock_order = state / "omarchy/agents/order.json"
+order = state_dir / "order.json"
+if stock_order.is_file() and not order.exists():
+    save(order, stock_order.read_text())
+
+bin_dir = target / "bin"
+bin_dir.mkdir(parents=True, exist_ok=True)
+shim = bin_dir / "omarchy-agent-usage-update"
+if not shim.is_symlink() or shim.readlink() != helper:
+    shim.symlink_to(helper)
 assets = target / "assets"
 if not assets.exists():
     assets.symlink_to(source / "assets", target_is_directory=True)
-if isolated:
-    save(target / "collect-usage.sh", collector)
-    manifest["name"] = manifest["barWidget"]["displayName"] = "Token Monitor"
+save(target / "collect-usage.sh", collector)
+manifest["name"] = manifest["barWidget"]["displayName"] = "Token Monitor"
 for name, body in files.items():
     save(target / name, body)
 manifest["id"] = target.name
 manifest["barWidget"]["aliases"] = []
 save(target / "manifest.json", json.dumps(manifest, indent=2) + "\n")
 
-layout = home / "shell.json"
-if layout.is_file() and not isolated:
-    # Swap only the widget ID; preserve the user's live layout and settings.
-    body = layout.read_text()
-    updated = re.sub(r'("id"\s*:\s*)"omarchy\.agents"', r'\1"ghoul.token-monitor-agents"', body)
-    if updated != body:
-        json.loads(updated)
-        save(layout, updated)
 PY
