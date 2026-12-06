@@ -13,7 +13,10 @@ hl.on("workspace.created", function(workspace)
 	end
 end)
 
+hl.unbind("SUPER + M")
 o.bind("SUPER + M", "Toggle Email", hl.dsp.workspace.toggle_special("mail"))
 
+hl.unbind("SUPER + A")
 o.bind("SUPER + A", "Toggle AI Chat", hl.dsp.workspace.toggle_special("ai"))
+hl.unbind("SUPER + SHIFT + A")
 o.bind("SUPER + SHIFT + A", "Move window to AI Workspace", hl.dsp.window.move({ workspace = "special:ai" }))
