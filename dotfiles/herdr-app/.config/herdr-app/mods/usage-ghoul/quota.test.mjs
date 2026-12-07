@@ -19,11 +19,11 @@ test("selects only the standard Claude and Codex quota meters", () => {
     ] },
   ] } });
   assert.deepEqual(groups.map(({ id, label, rows }) => [id, label, rows.map((row) => [row.label, row.left])]),
-    [["claude", "Claude", [["5h", 20], ["7d", 0]]], ["codex", "OpenAI", [["4h", 20]]]]);
+    [["claude", "Claude", [["5h", 20], ["7d", 0]]], ["codex", "Codex", [["4h", 20]]]]);
   assert.throws(() => quotaGroups({}));
 });
 
-test("only marks an unused Claude 5h window without a reset as not started", () => {
+test("unused five-hour windows hide pace even with a provider reset timestamp", () => {
   const unused = { kind: "session", remainingPercent: 100, resetsAt: null };
   const [claude, codex] = quotaGroups({ limits: { providers: [
     { provider: "claude", windows: [
@@ -31,20 +31,26 @@ test("only marks an unused Claude 5h window without a reset as not started", () 
       { ...unused, resetsAt: "invalid" }, { ...unused, windowMinutes: 240 },
       { ...unused, kind: "weekly" },
     ] },
-    { provider: "codex", windows: [unused] },
+    { provider: "codex", windows: [{ ...unused, resetsAt: reset }] },
   ] } });
-  assert.deepEqual(claude.rows.map((row) => row.notStarted), [true, false, false, false, false, false]);
-  assert.equal(codex.rows[0].notStarted, false);
+  assert.deepEqual(claude.rows.map((row) => row.notStarted), [true, false, true, true, false, false]);
+  assert.equal(codex.rows[0].notStarted, true);
+  assert.equal(quotaTiming(codex.rows[0], now).evenLeft, undefined);
 });
 
-test("projects even use and exhaustion only when the window supports it", () => {
+test("shows the Companion warning only for a matching, fresh forecast", () => {
   const row = { left: 20, length: 5 * HOUR, reset: now + 3 * HOUR };
   assert.deepEqual(quotaTiming(row, now), {
-    stale: false, resetIn: 3 * HOUR, evenLeft: 60, runsOutIn: HOUR / 2,
+    stale: false, resetIn: 3 * HOUR, evenLeft: 60, runsOutIn: null,
   });
-  assert.equal(quotaTiming({ ...row, left: 55 }, now).runsOutIn, null);
-  assert.equal(quotaTiming({ ...row, left: 0 }, now).runsOutIn, null);
-  assert.equal(quotaTiming({ ...row, reset: now + 4.75 * HOUR }, now).runsOutIn, null);
+  const window = { kind: "session", remainingPercent: 20, resetsAt: reset };
+  const provider = { provider: "claude", accountKey: "a", updatedAt: new Date(now).toISOString(), windows: [window] };
+  const forecast = { ...provider, ...window, at: now + HOUR / 2, freshUntil: now + 600_000 };
+  const stats = { limits: { providers: [provider] } };
+  const [group] = quotaGroups(stats, [forecast]);
+  assert.equal(quotaTiming(group.rows[0], now).runsOutIn, HOUR / 2);
+  assert.equal(quotaTiming(group.rows[0], forecast.freshUntil).runsOutIn, null);
+  assert.equal(quotaTiming(quotaGroups(stats, [{ ...forecast, accountKey: "b" }])[0].rows[0], now).runsOutIn, null);
   assert.equal(quotaTiming({ ...row, length: null }, now).evenLeft, undefined);
   assert.equal(quotaTiming({ ...row, reset: now }, now).evenLeft, undefined);
   assert.equal(quotaTiming({ ...row, observedAt: now - HOUR, maxAge: HOUR / 2 }, now).stale, true);

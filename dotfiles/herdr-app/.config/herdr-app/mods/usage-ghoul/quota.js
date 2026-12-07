@@ -2,9 +2,9 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const WINDOWS = { session: 5 * HOUR, daily: DAY, weekly: 7 * DAY, billing: null };
-const PROVIDERS = { claude: "Claude", codex: "OpenAI" };
+const PROVIDERS = { claude: "Claude", codex: "Codex" };
 
-export function quotaGroups(stats) {
+export function quotaGroups(stats, forecasts = []) {
   if (!Array.isArray(stats?.limits?.providers)) throw new Error("Invalid limits snapshot");
   return Object.entries(PROVIDERS).map(([id, label]) => {
     const accounts = stats.limits.providers.filter((provider) => provider?.provider === id);
@@ -21,12 +21,15 @@ export function quotaGroups(stats) {
             label: `${account}${length ? duration(length) : "Billing"}`,
             left: Math.max(0, Math.min(100, window.remainingPercent)),
             reset: Date.parse(window.resetsAt),
-            notStarted: id === "claude" && kind === "session" && length === WINDOWS.session &&
-              window.remainingPercent === 100 && window.resetsAt == null,
+            notStarted: kind === "session" && length === WINDOWS.session && window.remainingPercent === 100,
             length,
             stale: provider.stale === true || (provider.status != null && provider.status !== "ok"),
             observedAt: Date.parse(provider.updatedAt),
             maxAge: 30 * MINUTE,
+            forecast: forecasts.find((item) => item.provider === id &&
+              item.accountKey === provider.accountKey && item.updatedAt === provider.updatedAt &&
+              item.kind === window.kind && item.resetsAt === window.resetsAt &&
+              item.label === window.label && item.limitId === window.limitId && item.productId === window.productId),
           };
         }));
     });
@@ -37,14 +40,11 @@ export function quotaGroups(stats) {
 export function quotaTiming(row, now, disconnected = false) {
   const resetIn = row.reset - now;
   const stale = disconnected || row.stale || (Number.isFinite(row.observedAt) && now - row.observedAt > row.maxAge);
-  if (stale || !(resetIn > 0 && resetIn <= row.length)) return { stale, resetIn };
+  if (stale || row.notStarted || !(resetIn > 0 && resetIn <= row.length)) return { stale, resetIn };
 
-  // Show time-based even use and allow a five-point pace band.
   const evenLeft = 100 * resetIn / row.length;
-  const elapsed = row.length - resetIn;
-  const fast = row.left < evenLeft - 5;
-  const runsOutIn = fast && elapsed >= row.length / 10 && row.left > 0
-    ? elapsed * (row.left / (100 - row.left)) : null;
+  const runsOutIn = row.forecast?.at > now && row.forecast.freshUntil > now
+    ? row.forecast.at - now : null;
   return { stale, resetIn, evenLeft, runsOutIn };
 }
 

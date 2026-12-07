@@ -23,7 +23,7 @@ function quotaRow(row, now, disconnected, t) {
       .when(!row.notStarted, (line) => line.child(div().min_w(0).truncate().child(reset)))
       .when(stale, (line) => line.child(div().flex_none().child("Stale")))
       .when(runsOutIn != null, (line) => line.child(div().flex_none().text_color(t.ansi3)
-        .child(`Runs out in ${duration(runsOutIn)}`))));
+        .child(`Runs out in ${duration(Math.ceil(runsOutIn / 60_000) * 60_000)}`))));
 }
 
 export default class Usage extends View {
@@ -72,7 +72,18 @@ export default class Usage extends View {
           this.message = "Token Monitor needs a hub secret";
         } else {
           if (!response.ok) throw new Error("Hub request failed");
-          this.groups = quotaGroups(await response.json());
+          const stats = await response.json();
+          let forecasts = [];
+          try {
+            const companion = (await readTextFile(`${config}/companion-url`))?.trim().replace(/\/+$/, "");
+            if (/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(companion ?? "")) {
+              const alerts = await fetch(`${companion}/api/forecasts`, {
+                headers: { Authorization: `Bearer ${secret}`, Accept: "application/json", "User-Agent": "herdr-app" },
+              });
+              if (alerts.ok) ({ forecasts } = await alerts.json());
+            }
+          } catch (_) {}
+          this.groups = quotaGroups(stats, Array.isArray(forecasts) ? forecasts : []);
           this.message = null;
         }
       } catch {
