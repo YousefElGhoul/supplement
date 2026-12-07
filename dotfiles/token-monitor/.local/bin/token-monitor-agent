@@ -40,5 +40,5 @@ exec /usr/bin/mise x node -- node src/agent/agent.js \
   --hub="$hub" \
   --clients=claude,codex,opencode,hermes \
   --history=true --sessionArchive=true --sync-session-titles=false \
-  --limits=true --limitProviders=claude,codex,opencode \
+  --limits=true --limitProviders=claude,codex \
   --limitsRefreshMode=fixed --limitsRefreshMs=900000 "${args[@]}"

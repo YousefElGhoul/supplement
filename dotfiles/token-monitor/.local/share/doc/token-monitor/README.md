@@ -30,15 +30,16 @@ The [headless agent](https://github.com/Javis603/token-monitor/blob/main/docs/he
 sends usage to your configured Hub.
 It tracks Claude Code, Codex, OpenCode, and Hermes usage and archives their
 history. Scheduled quota refresh is every fifteen minutes for Claude Code and every two
-minutes for Codex, using available local sign-ins for supported providers
-(including OpenCode Go). Hermes has no upstream quota probe. Session titles are
-not synced.
+minutes for Codex, using their local sign-ins. OpenCode and Hermes are tracked
+for usage only. Session titles are not synced.
 
 Claude and Codex quota checks share a private persisted cache and respect rate
 limit cooldowns. Opening the managed Omarchy Agents panel or pressing Herdr's
 refresh button asks the agent for a fresh limits-only reading, at most once
-every 15 seconds for Claude and Codex, before reading the Hub. Omarchy reads
-OpenCode from the Hub too and still collects unrelated providers normally.
+every 15 seconds for Claude and Codex, before reading the Hub. For the
+OpenCode row, Omarchy scans local transcripts for OpenCode-hosted models;
+the Hub's OpenCode client total also includes other providers used in that
+client.
 Manage these providers' sign-ins in their CLIs, not via Omarchy's quota rows.
 
 An exhausted account with a confirmed zero reset-credit balance reuses its

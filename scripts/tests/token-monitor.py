@@ -36,12 +36,99 @@ class TokenMonitorTests(unittest.TestCase):
                     "windows": [{"kind": "weekly", "remainingPercent": 25}],
                 }
             ],
-            {"today": {"clients": {"claude": 42}}},
+            {
+                "today": {
+                    "clients": {"claude": 42},
+                    "models": {"smaller": 1, "hub-winner": 41},
+                },
+                "allTime": {"models": {"lifetime-winner": 100}},
+            },
         )
         self.assertTrue(record["limitsStale"])
         self.assertEqual(record["limitsFetchedAt"], 1795564800000)
         self.assertEqual(record["limits"][0]["percent"], 0.75)
+        self.assertEqual(record["limits"][0]["windowMinutes"], 10080)
         self.assertEqual(record["todayTotalTokens"], 42)
+        self.assertEqual(record["hubTopModel"], "hub-winner")
+
+    def test_omarchy_matches_the_forecast_to_the_hub_observation(self):
+        project = runpy.run_path(str(OMARCHY_ADAPTER))["project"]
+        window = {
+            "kind": "session",
+            "resetsAt": "2026-11-25T02:00:00Z",
+            "usedPercent": 80,
+        }
+        provider = {
+            "accountKey": "a",
+            "updatedAt": "2026-11-25T00:00:00Z",
+            "status": "ok",
+            "windows": [window],
+        }
+        forecast = dict(
+            window,
+            provider="codex",
+            accountKey="a",
+            updatedAt=provider["updatedAt"],
+            at=1795567500000,
+            freshUntil=1795565700000,
+        )
+        other = dict(forecast, accountKey="b", at=1)
+        record = project("codex", "Codex", [provider], forecasts=[other, forecast])
+        self.assertEqual(record["limits"][0]["forecastAt"], forecast["at"])
+        self.assertEqual(
+            record["limits"][0]["forecastFreshUntil"], forecast["freshUntil"]
+        )
+
+    def test_open_code_is_usage_only_even_if_the_hub_retains_quota(self):
+        project = runpy.run_path(str(OMARCHY_ADAPTER))["project"]
+        record = project(
+            "opencode",
+            "OpenCode",
+            [{"status": "ok", "windows": [{"kind": "weekly", "usedPercent": 50}]}],
+            {
+                "today": {"clients": {"opencode": 500}},
+                "allTime": {"models": {"model-a": 100}},
+            },
+            {"todayTotalTokens": 42},
+        )
+        self.assertTrue(record["ready"])
+        self.assertEqual(record["todayTotalTokens"], 42)
+        self.assertEqual(record["tierLabel"], "Usage only")
+        self.assertEqual(record["limits"], [])
+        self.assertEqual(record["usageStatusText"], "")
+        self.assertEqual(record["hubTopModel"], "model-a")
+        self.assertTrue(
+            project(
+                "opencode",
+                "OpenCode",
+                [],
+                local_usage={
+                    "modelUsage": {"model-a": {"inputTokens": 42}},
+                },
+            )["ready"]
+        )
+        self.assertFalse(
+            project(
+                "opencode",
+                "OpenCode",
+                [],
+                {
+                    "today": {"clients": {"opencode": 500}},
+                },
+            )["ready"]
+        )
+
+    def test_open_code_client_activity_does_not_count_as_provider_tokens(self):
+        project = runpy.run_path(str(OMARCHY_ADAPTER))["project"]
+        record = project(
+            "opencode",
+            "OpenCode",
+            [],
+            {"today": {"clients": {"opencode": 500}}},
+            {"todayTotalTokens": 0},
+        )
+        self.assertTrue(record["ready"])
+        self.assertEqual(record["todayTotalTokens"], 0)
 
     def test_omarchy_maps_reset_credits_to_provider_and_account_records(self):
         project = runpy.run_path(str(OMARCHY_ADAPTER))["project"]
@@ -94,31 +181,69 @@ class TokenMonitorTests(unittest.TestCase):
 
     def test_omarchy_patches_executable_paths_and_rejects_an_unknown_command(self):
         source = self.root / "upstream"
-        source.mkdir()
+        source = source / "agents"
+        source.mkdir(parents=True)
         (source / "manifest.json").write_text(
             '{"id":"omarchy.agents","barWidget":{"aliases":[]}}'
         )
         main = """// omarchy-agent-usage-update is documented here
 onTriggered: root.runUpdate(root.nearLimit ? "limits" : "normal")
 var command = ["omarchy-agent-usage-update"]
+  function refresh() { refreshAll(true) }
+    updateProcess.command = updateCommand(kind, agentIds)
 property string usageDir: home + "/omarchy/agents/usage"
 property string orderPath: home + "/omarchy/agents/order.json"
+function providerEnabled(id) {
+ready: record.ready === true || synced,
 if (kind === "limits") command.push("--limits-only")
 if (kind === "force" || root.pendingUpdateKind === "") root.pendingUpdateKind = kind
 """
         (source / "Main.qml").write_text(main)
         (source / "Panel.qml").write_text("""
+import "../panels/elsewhen/Model.js" as Reorder
+import "../panels/tailscale" as Tailscale
   ipcTarget: "omarchy.agents"
   moduleName: "omarchy.agents"
   manageIpc: false
   text: "󱚣"
   title: Commons.I18n.t("agents.title")
+  meta: root.heroPhrase
+  running: root.opened && root.summaryPhrases.length > 1 && root.indexShown
+    if (instructionsShown) hero.push({ kind: "instructions", index: 0 })
+    if (!target) refreshNow()
+            trailingControl: Component {
+              HeroButton {}
+            }
+          }
+  function planLabel(p) {
+  readonly property bool addButtonShown: !blankSlate || !picking
+  function lineStop(p) {
+        var line = []
+        if (removable(providers[p]))
+        id: sectionActions
+    readonly property bool alarming: window && window.percent >= 0.9
+      if (percent >= 0) out.push(limitWindow(entry.label, percent, entry.resetsAt, entry.title))
+    readonly property real resetMs: root.resetMsFor(window)
+        if (compact.stale)
+      text: "00h 00m"
+      text: compact.resetMs > 0 ? root.formatDuration(compact.resetMs) : ""
+    property var markers: []
+    Repeater {
+      model: meter.markers
+      value: compact.window ? compact.window.percent : -1
+      alarming: compact.alarming
+      markers: compact.scoped
+      text: compact.window ? root.windowDisplayTitle(compact.window.title) : ""
   readonly property bool starterShown: indexShown && starterAgentReady
   function renameAccount(p, account, label) { Util.execArgv(["omarchy-agent-account-rename", label]) }
   function useAccount(p, account) { Util.execArgv(["omarchy-agent-account-use", account]) }
   function addAccount(p) { Util.execArgv(["omarchy-agent-account-add", p]) }
 """)
         (source / "Agent.qml").touch()
+        for dependency in ("elsewhen/Model.js", "tailscale/TailscaleIcon.qml"):
+            path = source.parent / "panels" / dependency
+            path.parent.mkdir(parents=True)
+            path.write_text(f"// {dependency}\n")
         collector = source / "collector"
         collector.write_text(
             'USAGE_DIR="$HOME/.local/state/omarchy/agents/usage"\n'
@@ -140,6 +265,31 @@ if (kind === "force" || root.pendingUpdateKind === "") root.pendingUpdateKind = 
         patched = (target / "Main.qml").read_text()
         self.assertIn("token-monitor-omarchy-update", patched)
         self.assertIn('command.push("--hub-only")', patched)
+        panel = (target / "Panel.qml").read_text()
+        self.assertIn('import "upstream/Reorder.js" as Reorder', panel)
+        self.assertIn('import "upstream" as Tailscale', panel)
+        self.assertTrue((target / "upstream/Reorder.js").is_file())
+        self.assertTrue((target / "upstream/TailscaleIcon.qml").is_file())
+        self.assertIn("visible: !root.hubRow(section.provider)", panel)
+        self.assertIn(
+            '["claude", "codex", "opencode"].indexOf(provider.providerId)', panel
+        )
+        self.assertIn("property bool addButtonShown: false", panel)
+        self.assertIn("running: false", panel)
+        self.assertIn("id: refreshButton", panel)
+        self.assertIn("running: refreshButton.spinning", panel)
+        self.assertIn("ctx.arc(width / 2, height / 2", panel)
+        self.assertIn("root.clamp(1 - window.percent, 0, 1)", panel)
+        self.assertIn("value: compact.window ? compact.remaining : -1", panel)
+        self.assertIn(
+            "resetMs > 0 && resetMs <= duration ? resetMs / duration : -1", panel
+        )
+        self.assertIn("evenLeft: compact.evenLeft", panel)
+        self.assertIn(
+            'text: compact.window ? root.windowDisplayTitle(compact.window.title) : ""',
+            panel,
+        )
+        self.assertIn('if (id === "copilot") return false', patched)
         (source / "Main.qml").write_text(
             main + 'var other = ["omarchy-agent-usage-update"]\n'
         )

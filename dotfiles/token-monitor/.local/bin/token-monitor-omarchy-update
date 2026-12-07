@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,32 @@ COLLECTOR = CONFIG.parent / "omarchy/plugins/ghoul.token-monitor-agents/collect-
 USAGE_DIR = STATE / "token-monitor/agents/usage"
 
 
-def project(provider, name, rows, periods=None):
+def top_model(*periods):
+    for period in periods:
+        models = (period or {}).get("models") or {}
+        ranked = {name: total for name, total in models.items()
+                  if isinstance(total, (int, float)) and total > 0}
+        if ranked:
+            return max(ranked, key=ranked.get)
+    return ""
+
+
+def project(provider, name, rows, periods=None, local_usage=None, forecasts=()):
+    today = (periods or {}).get("today") or {}
+    all_time = (periods or {}).get("allTime") or {}
+    tokens = (today.get("clients") or {}).get(provider)
+    model = top_model(today, all_time)
+    if provider == "opencode":
+        # Hub client counts include every provider used inside OpenCode.
+        # Only the local collector can attribute individual messages to Zen/Go.
+        ready = local_usage is not None and bool(
+            tokens or (all_time.get("clients") or {}).get(provider)
+            or local_usage.get("todayTotalTokens") or local_usage.get("modelUsage"))
+        tokens = (local_usage or {}).get("todayTotalTokens", 0)
+        return dict(schemaVersion=1, id=provider, name=name, ready=ready,
+                    tierLabel="Usage only" if ready else "", todayTotalTokens=tokens or 0,
+                    hubTopModel=model, hasLocalStats=ready, hasPromptStats=False,
+                    limits=[], accounts=[], usageStatusText="")
     accounts = []
     for row in rows:
         windows = []
@@ -28,8 +54,20 @@ def project(provider, name, rows, periods=None):
             if used is None and isinstance(window.get("remainingPercent"), (int, float)):
                 used = 100 - window["remainingPercent"]
             if isinstance(used, (int, float)) and 0 <= used <= 100 and window.get("showMeter") is not False and not window.get("metric"):
+                minutes = window.get("windowMinutes")
+                if not isinstance(minutes, (int, float)) or isinstance(minutes, bool) or not 0 < minutes < float("inf"):
+                    minutes = {"session": 300, "daily": 1440, "weekly": 10080}.get(window.get("kind"))
                 windows.append(dict(label=window.get("label") or window.get("kind") or "Quota",
-                                    percent=used / 100, resetsAt=window.get("resetsAt") or ""))
+                                    percent=used / 100, resetsAt=window.get("resetsAt") or "",
+                                    windowMinutes=minutes,
+                                    notStarted=window.get("kind") == "session" and minutes == 300 and used == 0))
+                forecast = next((item for item in forecasts
+                                 if item.get("provider") == provider
+                                 and all(item.get(key) == row.get(key) for key in ("accountKey", "updatedAt"))
+                                 and all(item.get(key) == window.get(key) for key in
+                                         ("kind", "resetsAt", "label", "limitId", "productId"))), None)
+                if forecast:
+                    windows[-1].update(forecastAt=forecast.get("at"), forecastFreshUntil=forecast.get("freshUntil"))
         stamp = 0
         try:
             stamp = int(datetime.fromisoformat(row["updatedAt"].replace("Z", "+00:00")).timestamp() * 1000)
@@ -44,11 +82,9 @@ def project(provider, name, rows, periods=None):
                              stale=row.get("stale") is True or row.get("status") != "ok",
                              usageStatusText="Quota check rate limited" if row.get("status") == "sourceRateLimited" else ""))
     first = accounts[0] if accounts else {}
-    tokens = ((periods or {}).get("today", {}).get("clients") or {}).get(provider)
-    ready = provider != "opencode" or bool(tokens) or any(
-        row.get("status") != "notConfigured" for row in rows)
-    return dict(schemaVersion=1, id=provider, name=name, ready=ready, tierLabel=first.get("plan") or "Hub quota",
-                todayTotalTokens=tokens or 0, hasLocalStats=isinstance(tokens, (int, float)),
+    return dict(schemaVersion=1, id=provider, name=name, ready=True, tierLabel=first.get("plan") or "Hub quota",
+                todayTotalTokens=tokens or 0, hubTopModel=model,
+                hasLocalStats=isinstance(tokens, (int, float)),
                 hasPromptStats=False, limits=first.get("limits", []),
                 resetCredits=first.get("resetCredits"),
                 limitsStale=first.get("stale", True), limitsFetchedAt=first.get("fetchedAt", 0),
@@ -96,8 +132,32 @@ def update_hub(targets, refresh):
                                 text=True, capture_output=True, check=True)
         stats = json.loads(result.stdout)
         rows = stats["limits"]["providers"]
+        forecasts = []
+        if targets.intersection({"claude", "codex"}):
+            try:
+                companion = (CONFIG / "companion-url").read_text().strip().rstrip("/")
+                if re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?", companion):
+                    response = subprocess.run(["curl", "-fsS", "--max-time", "3", "-H", "@-", f"{companion}/api/forecasts"],
+                                              input=f"Authorization: Bearer {secret}\nAccept: application/json\n",
+                                              text=True, capture_output=True, check=True)
+                    payload = json.loads(response.stdout)
+                    if isinstance(payload, dict) and isinstance(payload.get("forecasts"), list):
+                        forecasts = [item for item in payload["forecasts"] if isinstance(item, dict)]
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
         for provider in targets:
-            write_record(provider, project(provider, MIGRATED[provider], [r for r in rows if r["provider"] == provider], stats.get("periods")))
+            local_usage = None
+            if provider == "opencode":
+                try:
+                    os.environ.setdefault("OMARCHY_PATH", "/usr/share/omarchy")
+                    collector = runpy.run_path("/usr/bin/omarchy-agent-usage-opencode")
+                    max_age = collector["scan_max_age"](refresh == "full", refresh == "limits")
+                    # Reuse the provider-filtered transcript scan without its quota probe.
+                    local_usage = collector["cached_local_stats"](max_age)
+                except (OSError, ImportError, KeyError) as error:
+                    print(f"OpenCode usage scan unavailable: {error}", file=sys.stderr)
+            write_record(provider, project(provider, MIGRATED[provider], [r for r in rows if r["provider"] == provider],
+                                           stats.get("periods"), local_usage, forecasts))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         for provider in targets:
             try:
@@ -122,7 +182,7 @@ def refresh_kind(flags, targets):
 
 
 def main(args):
-    excluded, selected, flags = set(), set(), []
+    excluded, selected, flags = {"copilot"}, set(), []
     hub_only = False
     args = iter(args)
     for arg in args:
