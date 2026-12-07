@@ -9,3 +9,4 @@ DietrichGebert/ponytail ponytail
 alexyc9381/court-skill court
 herdrdev/herdr herdr
 herdrdev/herdr-core herdr-core
+cursor/plugins unslop
