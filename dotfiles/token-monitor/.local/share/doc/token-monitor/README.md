@@ -11,10 +11,8 @@ systemctl --user enable --now token-monitor.service
 ```
 
 The Hub HTTPS origin is local configuration, not a credential. The agent can
-also accept `TOKEN_MONITOR_HUB_URL`; Herdr and Omarchy read `hub-url` directly.
-For Herdr and Omarchy, keep the bearer token in `herdr-hub-secret` in the same
-directory with mode `0600`. Use the Worker's existing shared secret at the
-installer prompt. The script doesn't echo
+also accept `TOKEN_MONITOR_HUB_URL`. Use the Hub's existing shared secret at
+the installer prompt. The script doesn't echo
 the secret or overwrite an existing file. It saves the secret with mode `0600`
 at `~/.config/token-monitor/hub.secret`, which systemd loads as a service
 credential. Don't put the secret in chat, shell arguments, or the repository.
@@ -34,9 +32,11 @@ minutes for Codex, using their local sign-ins. OpenCode and Hermes are tracked
 for usage only. Session titles are not synced.
 
 Claude and Codex quota checks share a private persisted cache and respect rate
-limit cooldowns. Opening the managed Omarchy Agents panel or pressing Herdr's
-refresh button asks the agent for a fresh limits-only reading, at most once
-every 15 seconds for Claude and Codex, before reading the Hub. For the
+limit cooldowns. Herdr and Omarchy show the companion Worker's Quota view (see
+below); they never read the Hub. Opening the managed Omarchy Agents panel or
+pressing Herdr's refresh button asks the agent for a fresh limits-only reading,
+at most once every 15 seconds for Claude and Codex, then asks the Worker for a
+fresh view. For the
 OpenCode row, Omarchy scans local transcripts for OpenCode-hosted models;
 the Hub's OpenCode client total also includes other providers used in that
 client.
@@ -66,13 +66,18 @@ systemctl --user restart token-monitor.service
 systemctl --user disable --now token-monitor.service  # Stop without deleting history
 ```
 
-## Companion Worker (optional)
+## Companion Worker
 
 Put the deployed companion's HTTPS origin in
 `${XDG_CONFIG_HOME:-$HOME/.config}/token-monitor/companion-url`. Put its
-`AGENT_TOKEN` in `companion-agent-token` beside it and set that file to mode
-`0600`. Restart the agent to read the new settings. Keep the existing Hub
-credential unchanged.
+`AGENT_TOKEN` in `companion-agent-token` and its `WIDGET_TOKEN` in
+`companion-read-token` beside it, both with mode `0600`. Restart the agent to
+read the new settings. Keep the existing Hub credential unchanged.
+
+Herdr and Omarchy apply no quota rules of their own. They render the Worker's
+`GET /api/view`, which already decides which meters count, when readings are
+stale and which run-out forecasts apply. If the Worker is unreachable they show
+the last view they received, which goes stale on its own.
 
 After successful Hub ingest the agent wakes the Worker when quota observations
 change. The agent also checks the Worker's phone refresh queue every 30 seconds.

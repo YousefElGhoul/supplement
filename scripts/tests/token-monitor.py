@@ -21,134 +21,123 @@ OMARCHY_ADAPTER = (
     REPO / "dotfiles/token-monitor/.local/bin/token-monitor-omarchy-update"
 )
 STOCK_COLLECTOR = Path("/usr/bin/omarchy-agent-usage-update")
+NOW = 1795564800000  # 2026-11-25T00:00:00Z
 
 
 class TokenMonitorTests(unittest.TestCase):
-    def test_omarchy_projects_shared_quota_without_resetting_observation_time(self):
+    @staticmethod
+    def quota_view(*providers, usage=None):
+        return {"version": 3, "generatedAt": NOW, "providers": list(providers), "usage": usage or {}}
+
+    @staticmethod
+    def view_account(windows, **extra):
+        return {"label": None, "plan": "Max", "observedAt": NOW - 60000, "staleAt": NOW + 60000,
+                "notice": None, "resetCredits": None, "windows": windows, **extra}
+
+    @staticmethod
+    def view_window(**extra):
+        return {"kind": "weekly", "label": "7d", "title": "weekly", "length": 10080 * 60000,
+                "usedPercent": 75, "leftPercent": 25, "resetAt": NOW + 3600000,
+                "startAt": NOW - 10080 * 60000 + 3600000, "notStarted": False, "forecast": None, **extra}
+
+    def test_omarchy_renders_the_worker_view_without_resetting_observation_time(self):
         project = runpy.run_path(str(OMARCHY_ADAPTER))["project"]
-        record = project(
-            "claude",
-            "Claude Code",
-            [
-                {
-                    "status": "sourceRateLimited",
-                    "updatedAt": "2026-11-25T00:00:00Z",
-                    "windows": [{"kind": "weekly", "remainingPercent": 25}],
-                }
-            ],
-            {
-                "today": {
-                    "clients": {"claude": 42},
-                    "models": {"smaller": 1, "hub-winner": 41},
-                },
-                "allTime": {"models": {"lifetime-winner": 100}},
-            },
+        view = self.quota_view(
+            {"id": "claude", "name": "Claude Code", "accounts": [self.view_account(
+                [self.view_window(), self.view_window(kind="session", label="5h", title="session",
+                                                      length=300 * 60000, usedPercent=0, notStarted=True)],
+                notice="Quota check rate limited")]},
+            usage={"today": {"clients": {"claude": 42}}, "topModel": "hub-winner"},
         )
-        self.assertTrue(record["limitsStale"])
-        self.assertEqual(record["limitsFetchedAt"], 1795564800000)
-        self.assertEqual(record["limits"][0]["percent"], 0.75)
-        self.assertEqual(record["limits"][0]["windowMinutes"], 10080)
+        record = project("claude", view, now=NOW)
+        self.assertEqual(record["name"], "Claude Code")
+        self.assertFalse(record["limitsStale"])
+        self.assertEqual(record["limitsFetchedAt"], NOW - 60000)
+        self.assertEqual(record["tierLabel"], "Max")
+        self.assertEqual(record["usageStatusText"], "Quota check rate limited")
+        weekly, session = record["limits"]
+        self.assertEqual(weekly["percent"], 0.75)
+        self.assertEqual(weekly["windowMinutes"], 10080)
+        self.assertEqual(weekly["resetsAt"], "2026-11-25T01:00:00.000Z")
+        self.assertTrue(session["notStarted"])
         self.assertEqual(record["todayTotalTokens"], 42)
         self.assertEqual(record["hubTopModel"], "hub-winner")
+        self.assertTrue(project("claude", view, now=NOW + 60000)["limitsStale"])
 
-    def test_omarchy_matches_the_forecast_to_the_hub_observation(self):
+    def test_omarchy_shows_the_forecast_carried_on_its_window(self):
         project = runpy.run_path(str(OMARCHY_ADAPTER))["project"]
-        window = {
-            "kind": "session",
-            "resetsAt": "2026-11-25T02:00:00Z",
-            "usedPercent": 80,
-        }
-        provider = {
-            "accountKey": "a",
-            "updatedAt": "2026-11-25T00:00:00Z",
-            "status": "ok",
-            "windows": [window],
-        }
-        forecast = dict(
-            window,
-            provider="codex",
-            accountKey="a",
-            updatedAt=provider["updatedAt"],
-            at=1795567500000,
-            freshUntil=1795565700000,
-        )
-        other = dict(forecast, accountKey="b", at=1)
-        record = project("codex", "Codex", [provider], forecasts=[other, forecast])
-        self.assertEqual(record["limits"][0]["forecastAt"], forecast["at"])
-        self.assertEqual(
-            record["limits"][0]["forecastFreshUntil"], forecast["freshUntil"]
-        )
+        forecast = {"runsOutAt": NOW + 2700000, "validUntil": NOW + 900000}
+        view = self.quota_view({"id": "codex", "name": "Codex", "accounts": [
+            self.view_account([self.view_window(forecast=forecast), self.view_window()])]})
+        limits = project("codex", view, now=NOW)["limits"]
+        self.assertEqual(limits[0]["forecastAt"], forecast["runsOutAt"])
+        self.assertEqual(limits[0]["forecastFreshUntil"], forecast["validUntil"])
+        self.assertNotIn("forecastAt", limits[1])
+
+    def test_omarchy_keeps_last_known_readings_when_the_worker_is_unreachable(self):
+        project = runpy.run_path(str(OMARCHY_ADAPTER))["project"]
+        view = self.quota_view({"id": "claude", "name": "Claude Code",
+                                "accounts": [self.view_account([self.view_window()])]})
+        record = project("claude", view, now=NOW, offline=True)
+        self.assertEqual(record["limits"][0]["percent"], 0.75)
+        self.assertEqual(record["usageStatusText"], "Companion Worker unavailable")
+        empty = project("codex", None, now=NOW, offline=True)
+        self.assertEqual(empty["limits"], [])
+        self.assertTrue(empty["limitsStale"])
+        self.assertEqual(empty["usageStatusText"], "Companion Worker unavailable")
+
+    def test_omarchy_falls_back_to_the_cached_view(self):
+        module = runpy.run_path(str(OMARCHY_ADAPTER))
+        view = self.quota_view({"id": "claude", "name": "Claude Code",
+                                "accounts": [self.view_account([self.view_window()])]})
+        records = {}
+        update = module["update_view"]
+        globals_ = update.__globals__
+        with mock.patch.dict(globals_, {
+            "fetch_view": lambda fresh: view,
+            "VIEW_CACHE": self.root / "view.json",
+            "write_record": lambda provider, record: records.update({provider: record}),
+        }):
+            update({"claude"}, None)
+            globals_["fetch_view"] = mock.Mock(side_effect=OSError("offline"))
+            update({"claude"}, None)
+        self.assertEqual(records["claude"]["limits"][0]["percent"], 0.75)
+        self.assertEqual(records["claude"]["usageStatusText"], "Companion Worker unavailable")
 
     def test_open_code_is_usage_only_even_if_the_hub_retains_quota(self):
         project = runpy.run_path(str(OMARCHY_ADAPTER))["project"]
-        record = project(
-            "opencode",
-            "OpenCode",
-            [{"status": "ok", "windows": [{"kind": "weekly", "usedPercent": 50}]}],
-            {
-                "today": {"clients": {"opencode": 500}},
-                "allTime": {"models": {"model-a": 100}},
-            },
-            {"todayTotalTokens": 42},
+        view = self.quota_view(
+            {"id": "opencode", "name": "OpenCode", "accounts": [self.view_account([self.view_window()])]},
+            usage={"today": {"clients": {"opencode": 500}}, "topModel": "model-a"},
         )
+        record = project("opencode", view, {"todayTotalTokens": 42}, now=NOW)
         self.assertTrue(record["ready"])
         self.assertEqual(record["todayTotalTokens"], 42)
         self.assertEqual(record["tierLabel"], "Usage only")
         self.assertEqual(record["limits"], [])
         self.assertEqual(record["usageStatusText"], "")
         self.assertEqual(record["hubTopModel"], "model-a")
-        self.assertTrue(
-            project(
-                "opencode",
-                "OpenCode",
-                [],
-                local_usage={
-                    "modelUsage": {"model-a": {"inputTokens": 42}},
-                },
-            )["ready"]
-        )
-        self.assertFalse(
-            project(
-                "opencode",
-                "OpenCode",
-                [],
-                {
-                    "today": {"clients": {"opencode": 500}},
-                },
-            )["ready"]
-        )
+        self.assertTrue(project("opencode", self.quota_view(), {"modelUsage": {"model-a": {"inputTokens": 42}}})["ready"])
+        self.assertFalse(project("opencode", view)["ready"])
+        self.assertTrue(project("opencode", self.quota_view(usage={"allTime": {"clients": {"opencode": 1}}}), {})["ready"])
 
     def test_open_code_client_activity_does_not_count_as_provider_tokens(self):
         project = runpy.run_path(str(OMARCHY_ADAPTER))["project"]
-        record = project(
-            "opencode",
-            "OpenCode",
-            [],
-            {"today": {"clients": {"opencode": 500}}},
-            {"todayTotalTokens": 0},
-        )
+        view = self.quota_view(usage={"today": {"clients": {"opencode": 500}}})
+        record = project("opencode", view, {"todayTotalTokens": 0})
         self.assertTrue(record["ready"])
         self.assertEqual(record["todayTotalTokens"], 0)
 
     def test_omarchy_maps_reset_credits_to_provider_and_account_records(self):
         project = runpy.run_path(str(OMARCHY_ADAPTER))["project"]
         expiry = "2026-12-01T00:00:00Z"
-        credits = {"availableCount": 2, "nextExpiresAt": expiry}
-        record = project(
-            "codex",
-            "Codex",
-            [
-                {"status": "ok", "accountKey": "one", "resetCredits": credits},
-                {
-                    "status": "ok",
-                    "accountKey": "two",
-                    "resetCredits": {"availableCount": 0},
-                },
-            ],
-        )
-        self.assertEqual(
-            record["resetCredits"], {"available": 2, "nextExpiresAt": expiry}
-        )
+        view = self.quota_view({"id": "codex", "name": "Codex", "accounts": [
+            self.view_account([], label="One", resetCredits={"available": 2, "nextExpiresAt": expiry}),
+            self.view_account([], label="Two", resetCredits={"available": 0, "nextExpiresAt": None}),
+        ]})
+        record = project("codex", view, now=NOW)
+        self.assertEqual(record["resetCredits"], {"available": 2, "nextExpiresAt": expiry})
+        self.assertEqual([account["label"] for account in record["accounts"]], ["One", "Two"])
         self.assertEqual(record["accounts"][1]["resetCredits"]["available"], 0)
 
     def test_omarchy_refresh_flags_request_the_local_agent(self):
@@ -404,7 +393,7 @@ esac
         account_state.chmod(0o755)
         env = {**self.env, "OMARCHY_PATH": str(omarchy)}
 
-        # With no Hub configured, the fallback keeps private records only.
+        # With no Worker configured or cached view, the fallback keeps private records only.
         (private / "claude.json").write_text('{"id":"claude","todayTotalTokens":5}\n')
         subprocess.run([str(shim)], env=env, check=True)
         self.assertEqual(

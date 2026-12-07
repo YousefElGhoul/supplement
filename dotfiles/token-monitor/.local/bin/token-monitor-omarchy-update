@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Adapt the shared Hub quota feed to Omarchy's display records."""
+"""Render the companion Worker's Quota view as Omarchy display records.
+
+The Worker applies every quota rule (see the companions ADR 0001); this file
+only maps the view onto the record shape the Omarchy Agents panel reads.
+"""
 
 import concurrent.futures
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -11,6 +15,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import time
 
 MIGRATED = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode"}
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
@@ -18,69 +23,58 @@ CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "t
 REFRESH = Path.home() / ".local/bin/token-monitor-refresh"
 COLLECTOR = CONFIG.parent / "omarchy/plugins/ghoul.token-monitor-agents/collect-usage.sh"
 USAGE_DIR = STATE / "token-monitor/agents/usage"
+VIEW_CACHE = STATE / "token-monitor/agents/quota-view.json"
+ORIGIN = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?")
 
 
-def top_model(*periods):
-    for period in periods:
-        models = (period or {}).get("models") or {}
-        ranked = {name: total for name, total in models.items()
-                  if isinstance(total, (int, float)) and total > 0}
-        if ranked:
-            return max(ranked, key=ranked.get)
-    return ""
+def iso(ms):
+    if not isinstance(ms, (int, float)) or isinstance(ms, bool):
+        return ""
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def project(provider, name, rows, periods=None, local_usage=None, forecasts=()):
-    today = (periods or {}).get("today") or {}
-    all_time = (periods or {}).get("allTime") or {}
-    tokens = (today.get("clients") or {}).get(provider)
-    model = top_model(today, all_time)
+def limit(window):
+    record = dict(label=window.get("title") or window.get("kind") or "Quota",
+                  percent=window["usedPercent"] / 100, resetsAt=iso(window.get("resetAt")),
+                  windowMinutes=window["length"] / 60000 if window.get("length") else None,
+                  notStarted=window.get("notStarted") is True)
+    forecast = window.get("forecast")
+    if forecast:
+        record.update(forecastAt=forecast["runsOutAt"], forecastFreshUntil=forecast["validUntil"])
+    return record
+
+
+def project(provider, view, local_usage=None, now=None, offline=False):
+    now = time.time() * 1000 if now is None else now
+    view = view or {}
+    usage = view.get("usage") or {}
+    tokens = ((usage.get("today") or {}).get("clients") or {}).get(provider)
+    model = usage.get("topModel") or ""
+    entry = next((item for item in view.get("providers") or [] if item.get("id") == provider), {})
+    name = entry.get("name") or MIGRATED[provider]
+    offline_text = "Companion Worker unavailable" if offline else ""
     if provider == "opencode":
         # Hub client counts include every provider used inside OpenCode.
         # Only the local collector can attribute individual messages to Zen/Go.
+        all_time = ((usage.get("allTime") or {}).get("clients") or {}).get(provider)
         ready = local_usage is not None and bool(
-            tokens or (all_time.get("clients") or {}).get(provider)
-            or local_usage.get("todayTotalTokens") or local_usage.get("modelUsage"))
+            tokens or all_time or local_usage.get("todayTotalTokens") or local_usage.get("modelUsage"))
         tokens = (local_usage or {}).get("todayTotalTokens", 0)
         return dict(schemaVersion=1, id=provider, name=name, ready=ready,
                     tierLabel="Usage only" if ready else "", todayTotalTokens=tokens or 0,
                     hubTopModel=model, hasLocalStats=ready, hasPromptStats=False,
                     limits=[], accounts=[], usageStatusText="")
     accounts = []
-    for row in rows:
-        windows = []
-        for window in row.get("windows", []):
-            used = window.get("usedPercent")
-            if used is None and isinstance(window.get("remainingPercent"), (int, float)):
-                used = 100 - window["remainingPercent"]
-            if isinstance(used, (int, float)) and 0 <= used <= 100 and window.get("showMeter") is not False and not window.get("metric"):
-                minutes = window.get("windowMinutes")
-                if not isinstance(minutes, (int, float)) or isinstance(minutes, bool) or not 0 < minutes < float("inf"):
-                    minutes = {"session": 300, "daily": 1440, "weekly": 10080}.get(window.get("kind"))
-                windows.append(dict(label=window.get("label") or window.get("kind") or "Quota",
-                                    percent=used / 100, resetsAt=window.get("resetsAt") or "",
-                                    windowMinutes=minutes,
-                                    notStarted=window.get("kind") == "session" and minutes == 300 and used == 0))
-                forecast = next((item for item in forecasts
-                                 if item.get("provider") == provider
-                                 and all(item.get(key) == row.get(key) for key in ("accountKey", "updatedAt"))
-                                 and all(item.get(key) == window.get(key) for key in
-                                         ("kind", "resetsAt", "label", "limitId", "productId"))), None)
-                if forecast:
-                    windows[-1].update(forecastAt=forecast.get("at"), forecastFreshUntil=forecast.get("freshUntil"))
-        stamp = 0
-        try:
-            stamp = int(datetime.fromisoformat(row["updatedAt"].replace("Z", "+00:00")).timestamp() * 1000)
-        except (KeyError, AttributeError, ValueError):
-            pass
-        credits = row.get("resetCredits") or {}
-        resets = credits.get("availableCount")
-        accounts.append(dict(id=row.get("accountKey") or provider, label=row.get("accountLabel") or name,
-                             plan=row.get("plan") or "", limits=windows, fetchedAt=stamp,
-                             resetCredits=dict(available=resets, nextExpiresAt=credits.get("nextExpiresAt"))
-                             if isinstance(resets, int) and row.get("status") == "ok" else None,
-                             stale=row.get("stale") is True or row.get("status") != "ok",
-                             usageStatusText="Quota check rate limited" if row.get("status") == "sourceRateLimited" else ""))
+    for index, account in enumerate(entry.get("accounts") or []):
+        credits = account.get("resetCredits")
+        accounts.append(dict(id=f"{provider}-{index + 1}", label=account.get("label") or name,
+                             plan=account.get("plan") or "",
+                             limits=[limit(window) for window in account.get("windows") or []],
+                             fetchedAt=account.get("observedAt") or 0,
+                             resetCredits=dict(available=credits["available"], nextExpiresAt=credits.get("nextExpiresAt"))
+                             if credits else None,
+                             stale=not now < (account.get("staleAt") or 0),
+                             usageStatusText=account.get("notice") or ""))
     first = accounts[0] if accounts else {}
     return dict(schemaVersion=1, id=provider, name=name, ready=True, tierLabel=first.get("plan") or "Hub quota",
                 todayTotalTokens=tokens or 0, hubTopModel=model,
@@ -88,22 +82,20 @@ def project(provider, name, rows, periods=None, local_usage=None, forecasts=()):
                 hasPromptStats=False, limits=first.get("limits", []),
                 resetCredits=first.get("resetCredits"),
                 limitsStale=first.get("stale", True), limitsFetchedAt=first.get("fetchedAt", 0),
-                usageStatusText=first.get("usageStatusText") or ("" if first.get("limits") else "Quota unavailable"),
+                usageStatusText=offline_text or first.get("usageStatusText")
+                or ("" if first.get("limits") else "Quota unavailable"),
                 accounts=accounts if len(accounts) > 1 else [])
 
 
 def write_record(provider, record):
-    USAGE_DIR.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=USAGE_DIR, mode="w", delete=False) as file:
-        json.dump(record, file, allow_nan=False)
-    os.replace(file.name, USAGE_DIR / f"{provider}.json")
+    save(USAGE_DIR / f"{provider}.json", json.dumps(record, allow_nan=False))
 
 
 def request_refresh(limits_only):
     """Ask the local Token Monitor agent for a fresh quota reading.
 
     A panel open must never hang on an unavailable agent, so a timeout or a
-    missing socket falls through to the Hub's last known values.
+    missing socket falls through to the Worker's last known values.
     """
     try:
         command = [str(REFRESH)]
@@ -115,63 +107,72 @@ def request_refresh(limits_only):
         pass
 
 
-def update_hub(targets, refresh):
+def save(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as file:
+        file.write(text)
+    os.replace(file.name, path)
+
+
+def fetch_view(fresh):
+    """Read the Quota view; fresh asks the Worker to read the Hub again first."""
+    worker = (CONFIG / "companion-url").read_text().strip().rstrip("/")
+    if not ORIGIN.fullmatch(worker):
+        raise ValueError("Invalid companion Worker HTTPS origin")
+    token = (CONFIG / "companion-read-token").read_text().strip()
+    if not token or "\r" in token or "\n" in token:
+        raise ValueError("Missing companion read token")
+    result = subprocess.run(["curl", "-fsS", "--max-time", "25" if fresh else "12", "-H", "@-",
+                             f"{worker}/api/view{'?fresh=1' if fresh else ''}"],
+                            input=f"Authorization: Bearer {token}\nAccept: application/json\n",
+                            text=True, capture_output=True, check=True)
+    view = json.loads(result.stdout)
+    if not isinstance(view, dict) or view.get("version") != 3 or not isinstance(view.get("providers"), list):
+        raise ValueError("Unexpected Quota view")
+    return view
+
+
+def update_view(targets, refresh):
     if not targets:
         return
     if refresh:
         request_refresh(refresh == "limits")
+    offline = False
     try:
-        hub = (CONFIG / "hub-url").read_text().strip().rstrip("/")
-        if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?", hub):
-            raise ValueError("Invalid Hub HTTPS origin")
-        secret = (CONFIG / "herdr-hub-secret").read_text().strip()
-        if not secret or "\r" in secret or "\n" in secret:
-            raise ValueError("Missing Hub credential")
-        result = subprocess.run(["curl", "-fsS", "--max-time", "12", "-H", "@-", f"{hub}/api/stats"],
-                                input=f"Authorization: Bearer {secret}\nAccept: application/json\n",
-                                text=True, capture_output=True, check=True)
-        stats = json.loads(result.stdout)
-        rows = stats["limits"]["providers"]
-        forecasts = []
-        if targets.intersection({"claude", "codex"}):
+        view = fetch_view(bool(refresh))
+        save(VIEW_CACHE, json.dumps(view))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        offline = True
+        try:
+            view = json.loads(VIEW_CACHE.read_text())
+        except (OSError, ValueError):
+            view = None
+    for provider in targets:
+        local_usage = None
+        if provider == "opencode":
             try:
-                companion = (CONFIG / "companion-url").read_text().strip().rstrip("/")
-                if re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?", companion):
-                    response = subprocess.run(["curl", "-fsS", "--max-time", "3", "-H", "@-", f"{companion}/api/forecasts"],
-                                              input=f"Authorization: Bearer {secret}\nAccept: application/json\n",
-                                              text=True, capture_output=True, check=True)
-                    payload = json.loads(response.stdout)
-                    if isinstance(payload, dict) and isinstance(payload.get("forecasts"), list):
-                        forecasts = [item for item in payload["forecasts"] if isinstance(item, dict)]
-            except (OSError, ValueError, subprocess.SubprocessError):
-                pass
-        for provider in targets:
-            local_usage = None
-            if provider == "opencode":
-                try:
-                    os.environ.setdefault("OMARCHY_PATH", "/usr/share/omarchy")
-                    collector = runpy.run_path("/usr/bin/omarchy-agent-usage-opencode")
-                    max_age = collector["scan_max_age"](refresh == "full", refresh == "limits")
-                    # Reuse the provider-filtered transcript scan without its quota probe.
-                    local_usage = collector["cached_local_stats"](max_age)
-                except (OSError, ImportError, KeyError) as error:
-                    print(f"OpenCode usage scan unavailable: {error}", file=sys.stderr)
-            write_record(provider, project(provider, MIGRATED[provider], [r for r in rows if r["provider"] == provider],
-                                           stats.get("periods"), local_usage, forecasts))
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        for provider in targets:
+                os.environ.setdefault("OMARCHY_PATH", "/usr/share/omarchy")
+                collector = runpy.run_path("/usr/bin/omarchy-agent-usage-opencode")
+                max_age = collector["scan_max_age"](refresh == "full", refresh == "limits")
+                # Reuse the provider-filtered transcript scan without its quota probe.
+                local_usage = collector["cached_local_stats"](max_age)
+            except (OSError, ImportError, KeyError) as error:
+                print(f"OpenCode usage scan unavailable: {error}", file=sys.stderr)
+        record = project(provider, view, local_usage, offline=offline)
+        if view is None:
+            # Before the first view is cached, keep any earlier record as last known.
             try:
-                record = json.loads((USAGE_DIR / f"{provider}.json").read_text())
+                record = {**json.loads((USAGE_DIR / f"{provider}.json").read_text()),
+                          "limitsStale": True, "usageStatusText": record["usageStatusText"]}
+                for account in record.get("accounts", []):
+                    account["stale"] = True
             except (OSError, ValueError):
-                record = project(provider, MIGRATED[provider], [])
-            record.update(limitsStale=True, usageStatusText="Token Monitor Hub unavailable")
-            for account in record.get("accounts", []):
-                account["stale"] = True
-            write_record(provider, record)
+                pass
+        write_record(provider, record)
 
 
 def refresh_kind(flags, targets):
-    """Full refresh outranks limits-only; no flags means a Hub read only."""
+    """Full refresh outranks limits-only; no flags means a Worker read only."""
     if not targets:
         return None
     if "--force" in flags:
@@ -197,14 +198,14 @@ def main(args):
     targets = ((selected or set(MIGRATED)) & MIGRATED.keys()) - excluded
     refresh = None if hub_only else refresh_kind(flags, targets)
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        hub = pool.submit(update_hub, targets, refresh)
+        quota = pool.submit(update_view, targets, refresh)
         status = 0
         if not selected or selected - MIGRATED.keys() - excluded:
             command = ["bash", str(COLLECTOR), *flags]
             for provider in sorted(excluded | MIGRATED.keys()):
                 command.extend(("--except", provider))
             status = subprocess.run([*command, *(selected - MIGRATED.keys())]).returncode
-        hub.result()
+        quota.result()
     return status
 
 

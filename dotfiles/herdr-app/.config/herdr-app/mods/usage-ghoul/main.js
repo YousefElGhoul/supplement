@@ -3,8 +3,8 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, home, notify, readTextFile, theme } from "herdr";
 import { duration, quotaGroups, quotaTiming } from "./quota.js";
 
-function quotaRow(row, now, disconnected, t) {
-  const { stale, resetIn, evenLeft, runsOutIn } = quotaTiming(row, now, disconnected);
+function quotaRow(row, now, t) {
+  const { stale, resetIn, evenLeft, runsOutIn } = quotaTiming(row, now);
   const color = stale ? t.muted : row.left < 20 ? t.ansi1 : row.left < 50 ? t.ansi3 : t.ansi2;
   const reset = !Number.isFinite(resetIn) ? "Reset unknown"
     : resetIn <= 0 ? "Reset passed" : `Resets in ${duration(resetIn)}`;
@@ -23,7 +23,7 @@ function quotaRow(row, now, disconnected, t) {
       .when(!row.notStarted, (line) => line.child(div().min_w(0).truncate().child(reset)))
       .when(stale, (line) => line.child(div().flex_none().child("Stale")))
       .when(runsOutIn != null, (line) => line.child(div().flex_none().text_color(t.ansi3)
-        .child(`Runs out in ${duration(Math.ceil(runsOutIn / 60_000) * 60_000)}`))));
+        .child(`Runs out in ${duration(runsOutIn)}`))));
 }
 
 export default class Usage extends View {
@@ -49,45 +49,35 @@ export default class Usage extends View {
             const result = await exec(`${home()}/.local/bin/token-monitor-refresh`, ["--limits-only"], { timeout: 25_000 });
             if (result.code !== 0) throw new Error("Refresh failed");
           } catch {
-            notify({ title: "Token Monitor refresh failed", body: "Showing the latest data available from the Hub." });
+            notify({ title: "Token Monitor refresh failed", body: "Showing the latest readings from the companion Worker." });
           }
         }
         const config = `${home()}/.config/token-monitor`;
-        const hub = (await readTextFile(`${config}/hub-url`))?.trim().replace(/\/+$/, "");
-        if (!hub || !/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(hub)) {
-          this.message = "Token Monitor needs a Hub HTTPS origin";
+        const worker = (await readTextFile(`${config}/companion-url`))?.trim().replace(/\/+$/, "");
+        if (!worker || !/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(worker)) {
+          this.message = "Token Monitor needs a companion Worker origin";
           return;
         }
-        const secret = (await readTextFile(`${config}/herdr-hub-secret`))?.trim();
-        if (!secret) {
-          this.message = "Token Monitor needs a hub secret";
+        const token = (await readTextFile(`${config}/companion-read-token`))?.trim();
+        if (!token) {
+          this.message = "Token Monitor needs a companion read token";
           return;
         }
-        const response = await fetch(`${hub}/api/stats`, { headers: {
-          Authorization: `Bearer ${secret}`,
+        // After a local refresh, ask the Worker to read the Hub again first.
+        const response = await fetch(`${worker}/api/view${fromSource ? "?fresh=1" : ""}`, { headers: {
+          Authorization: `Bearer ${token}`,
           Accept: "application/json",
           "User-Agent": "herdr-app",
         } });
         if (response.status === 401 || response.status === 403) {
-          this.message = "Token Monitor needs a hub secret";
+          this.message = "Token Monitor read token was rejected";
         } else {
-          if (!response.ok) throw new Error("Hub request failed");
-          const stats = await response.json();
-          let forecasts = [];
-          try {
-            const companion = (await readTextFile(`${config}/companion-url`))?.trim().replace(/\/+$/, "");
-            if (/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(companion ?? "")) {
-              const alerts = await fetch(`${companion}/api/forecasts`, {
-                headers: { Authorization: `Bearer ${secret}`, Accept: "application/json", "User-Agent": "herdr-app" },
-              });
-              if (alerts.ok) ({ forecasts } = await alerts.json());
-            }
-          } catch (_) {}
-          this.groups = quotaGroups(stats, Array.isArray(forecasts) ? forecasts : []);
+          if (!response.ok) throw new Error("Worker request failed");
+          this.groups = quotaGroups(await response.json());
           this.message = null;
         }
       } catch {
-        this.message = "Token Monitor unavailable";
+        this.message = this.groups ? "Companion unavailable · last known readings" : "Token Monitor unavailable";
       } finally {
         this.pending = false;
         this.refreshingSource = false;
@@ -103,7 +93,6 @@ export default class Usage extends View {
   render() {
     const t = theme();
     const now = Date.now();
-    const disconnected = Boolean(this.message);
     const title = div().text_size(11.5).font_medium().text_color(t.dim).child("Usage");
     const refresh = div().id("usage-refresh").size(26).flex_none().flex()
       .items_center().justify_center().rounded(6).text_color(t.dim)
@@ -121,7 +110,7 @@ export default class Usage extends View {
       });
     const rows = this.groups?.flatMap((group) => group.rows) ?? [];
     if (this.compact) {
-      const fresh = rows.filter((row) => !quotaTiming(row, now, disconnected).stale);
+      const fresh = rows.filter((row) => !quotaTiming(row, now).stale);
       const lowest = fresh.length ? Math.min(...fresh.map((row) => row.left)) : null;
       return root.items_center().justify_center().gap(4).text_size(10)
         .child(title)
@@ -133,14 +122,14 @@ export default class Usage extends View {
       .items_center().justify_between().child(title).child(refresh))
       .child(v_flex().id("usage-rows").flex_1().min_h(0).px(16).pb(12).gap(10)
         .text_size(11).line_height("13px").overflow_y_scrollbar()
-        .when(disconnected, (el) => el.child(div().text_color(t.muted).child(this.message)))
+        .when(Boolean(this.message), (el) => el.child(div().text_color(t.muted).child(this.message)))
         .children((this.groups ?? []).map(({ id, label, rows }, index) =>
           v_flex().flex_none().gap(8)
             .when(index > 0, (el) => el.pt(10).border_t(1).border_color(t.border))
             .child(h_flex().h(20).items_center().gap(7)
               .child(image(`icons/${id}.svg`).size(14).flex_none())
               .child(div().text_size(12).font_medium().text_color(t.foreground).child(label)))
-            .children(rows.length ? rows.map((row) => quotaRow(row, now, disconnected, t))
+            .children(rows.length ? rows.map((row) => quotaRow(row, now, t))
               : [div().text_color(t.muted).child("Quota unavailable")]))));
   }
 }
