@@ -7,12 +7,10 @@ go = "latest"
 opencode = { version = "latest", lazy = true, auto_update = "4h", minimum_release_age = "0s" }
 claude = { version = "latest", lazy = true, auto_update = "4h", minimum_release_age = "0s" }
 codex = { version = "latest", lazy = true, auto_update = "4h", minimum_release_age = "0s" }
-pi = "latest"
 
 copilot = "latest"
 gh = "latest"
 ghui = "latest"
-"npm:cf" = { version = "latest", lazy = true, lazy_bins = ["cf"], minimum_release_age = "0s" }
 
 node = "latest"
 npm = "latest"
