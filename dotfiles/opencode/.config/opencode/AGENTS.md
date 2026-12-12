@@ -19,6 +19,8 @@ Playwright runs in Docker. To access this project's live server on host port 550
 use `http://172.17.0.1:5500/` instead of `http://127.0.0.1:5500/`.
 Inside the container, `localhost` refers to the container itself.
 
+When working on frontend, see if the MCP is available for you in the tools, if not, remind me to enable it for you
+
 ## Git Workflow
 
 - Review diffs and stage only relevant changes; never include unrelated work.
