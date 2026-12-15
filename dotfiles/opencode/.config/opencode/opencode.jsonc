@@ -23,8 +23,15 @@
         "disabled": true
       },
       "playwright": {
-        "type": "remote",
-        "url": "http://localhost:8931/mcp",
+        "type": "local",
+        "command": ["{env:HOME}/.local/bin/playwright-mcp-sandbox", "chromium"],
+        "timeout": { "startup": 600000 },
+        "disabled": true
+      },
+      "playwright-webkit": {
+        "type": "local",
+        "command": ["{env:HOME}/.local/bin/playwright-mcp-sandbox", "webkit"],
+        "timeout": { "startup": 600000 },
         "disabled": true
       },
       "github": {

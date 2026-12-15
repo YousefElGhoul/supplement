@@ -17,6 +17,7 @@ npm = "latest"
 pnpm = "latest"
 
 playwright = "latest"
+"npm:@playwright/mcp" = { version = "latest", auto_update = "24h" }
 "pypi:huggingface_hub" = "latest"
 
 gcloud = "latest"

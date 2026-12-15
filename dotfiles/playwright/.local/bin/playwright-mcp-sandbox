@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case ${1:-} in
+  chromium|webkit|--prepare) ;;
+  *) echo "Usage: playwright-mcp-sandbox chromium|webkit|--prepare" >&2; exit 2 ;;
+esac
+
+# Run from HOME so a project's Mise config cannot change the server or Node.
+if [[ ${2:-} != --launch ]]; then
+  exec systemd-run --user --quiet --pipe --wait --collect \
+    -p MemoryMax=768M -p MemorySwapMax=0 --working-directory="$HOME" -E MISE_ACTIVATE_AGGRESSIVE=1 \
+    /usr/bin/mise exec node npm:@playwright/mcp -- "$HOME/.local/bin/playwright-mcp-sandbox" "$1" --launch
+fi
+
+node=$(realpath "$(command -v node)")
+mcp=$(realpath "$(command -v playwright-mcp)")
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/playwright-mcp
+export PLAYWRIGHT_BROWSERS_PATH=$cache/browsers
+mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+
+usr=(--ro-bind /usr /usr)
+compat=${XDG_DATA_HOME:-$HOME/.local/share}/playwright-mcp/compat/usr
+if [[ -d $compat && (! -e /usr/lib/libicuuc.so.74 || ! -e /usr/lib/libxml2.so.2) ]]; then
+  usr=(--overlay-src /usr --overlay-src "$compat" --ro-overlay /usr)
+fi
+
+# Use the MCP's own browser revisions. Keep install output off the JSON-RPC stream.
+(
+  flock 9
+  if [[ ${usr[0]} == --overlay-src ]]; then export LD_LIBRARY_PATH="$compat/lib"; fi
+  if ! TMPDIR=$cache "$mcp" install-browser --no-shell chromium webkit >"$cache/install.log" 2>&1; then
+    cat "$cache/install.log" >&2
+    exit 1
+  fi
+) 9>"$cache/install.lock"
+if [[ $1 == --prepare ]]; then exit 0; fi
+
+exec bwrap --die-with-parent --unshare-all --share-net --clearenv \
+  "${usr[@]}" --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+  --ro-bind /etc /etc --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run \
+  --dir /tmp/home --chdir /tmp/home --setenv HOME /tmp/home \
+  --ro-bind "$node" /tools/node --setenv PATH /tools:/usr/bin \
+  --ro-bind "${mcp%/bin/playwright-mcp}" /mcp \
+  --ro-bind "$PLAYWRIGHT_BROWSERS_PATH" /browsers --setenv PLAYWRIGHT_BROWSERS_PATH /browsers \
+  /mcp/bin/playwright-mcp --headless --browser "$1" --isolated --output-dir /tmp/output

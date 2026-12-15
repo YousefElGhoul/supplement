@@ -15,11 +15,11 @@ Do not use for: refactoring, writing scripts from scratch, debugging business lo
 
 ## Playwright MCP
 
-Playwright runs in Docker. To access this project's live server on host port 5500,
-use `http://172.17.0.1:5500/` instead of `http://127.0.0.1:5500/`.
-Inside the container, `localhost` refers to the container itself.
-
-When working on frontend, see if the MCP is available for you in the tools, if not, remind me to enable it for you
+For frontend work, check that `playwright` (Chromium) and `playwright-webkit`
+(Safari's engine) are available. Remind me to enable any missing server.
+Test the page in both engines, one at a time. Close the browser before switching
+engines and when finished. Use the local server URL, e.g. `http://localhost:5500/`.
+Linux WebKit cannot verify iPhone-specific behaviour or physical audio devices.
 
 ## Git Workflow
 

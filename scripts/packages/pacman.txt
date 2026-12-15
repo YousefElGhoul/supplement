@@ -1,6 +1,8 @@
 # Apps not included in Omarchy's current package manifests.
 7zip
+bubblewrap
 keepassxc
+libxml2-legacy
 prismlauncher
 thunderbird
 tmuxp

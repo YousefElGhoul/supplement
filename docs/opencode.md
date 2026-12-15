@@ -10,6 +10,22 @@ Check the shared service with `opencode service status` and
 run `opencode pair --remote` and scan the one-time QR code in the app. OpenCode
 asks for approval before it first enables remote access through OpenTunnel.
 
+## Playwright MCP
+
+OpenCode and Claude Code use the same `playwright-mcp-sandbox` launcher.
+Enable `playwright` (Chromium) and `playwright-webkit` in OpenCode's `/mcps`.
+Claude Code registers both at user scope; manage them per project with `/mcp`.
+Use `localhost` for development servers. Bubblewrap shares the network but
+keeps your home and project files out of the browser sandbox.
+
+The normal setup installs `bubblewrap`, `libxml2-legacy` and the AUR package
+`icu74`, then runs `scripts/configs/install-playwright-mcp.sh`. Run that script
+again after switching Claude accounts. The launcher uses Mise's `@playwright/mcp`
+to install matching browsers in `~/.cache/playwright-mcp/browsers`. To prefetch
+after an update, run `playwright-mcp-sandbox --prepare`. Check `install.log`
+next to the browser cache for installation errors. Each server runs in a
+systemd user service limited to 768 MiB with swap disabled.
+
 ## Plugins
 
 Supplement's OpenCode dotfiles include Jevvy Permissions and

@@ -116,6 +116,10 @@ else
   $no_pkg || "$repo_dir/scripts/configs/install-token-monitor.sh"
 fi
 
+if ! $no_pkg; then
+  run "$repo_dir/scripts/configs/install-playwright-mcp.sh"
+fi
+
 if $omarchy; then
   if $dry_run; then
     run "$repo_dir/scripts/configs/install-hyprland-hook.sh"

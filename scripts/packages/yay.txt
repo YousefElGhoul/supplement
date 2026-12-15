@@ -2,6 +2,7 @@
 climat
 freedownloadmanager-bin
 google-cloud-cli
+icu74
 jetbrains-toolbox
 opencode-desktop-bin
 postman-bin
