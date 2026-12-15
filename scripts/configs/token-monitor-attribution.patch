@@ -1,0 +1,12 @@
+diff --git a/src/agent/agent.js b/src/agent/agent.js
+--- a/src/agent/agent.js
++++ b/src/agent/agent.js
+@@ -182,4 +182,8 @@ async function postUsage(summary) {
+ async function deliver(summary) {
++  if (process.env.TOKEN_MONITOR_ATTRIBUTION && !summary.limitsOnly) {
++    summary = require(process.env.TOKEN_MONITOR_ATTRIBUTION).attribute(summary);
++    if (projectsEnabled) applyProjectRollups(summary);
++  }
+   if (dryRun) { console.log(JSON.stringify(summary, null, 2)); return; }
+   await postUsage(summary);
+   console.log(`[${new Date().toISOString()}] posted ${summary.deviceId}: today=${summary.today.totalTokens} month=${summary.month.totalTokens} allTime=${summary.allTime.totalTokens}`);

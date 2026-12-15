@@ -29,7 +29,20 @@ sends usage to your configured Hub.
 It tracks Claude Code, Codex, OpenCode, and Hermes usage and archives their
 history. Scheduled quota refresh is every fifteen minutes for Claude Code and every two
 minutes for Codex, using their local sign-ins. OpenCode and Hermes are tracked
-for usage only. Session titles are not synced.
+for usage only.
+
+The launcher opts in to session titles. Set `TOKEN_MONITOR_SYNC_SESSION_TITLES=true`
+on the **Hub** Worker to permit title sync. The agent negotiates permission
+before sending titles. Set `TOKEN_MONITOR_SYNC_SESSION_TITLES=false` on the
+agent to opt out. Titles can contain text derived from the first prompt.
+
+Before upload, the agent matches OpenCode Claude Agent requests to local
+Claude transcripts by time and input/cache counters. A complete match uses
+the recorded Claude model ID under OpenCode and removes a second copy only
+when the Claude session was counted too. Unmatched aliases stay separate.
+LazyCommit is identified from the Claude SDK CLI entrypoint and commit prompt
+signature, regardless of model. The matching inputs stay local. Removing the
+source logs can prevent attribution on later scans; the archive stays original.
 
 Claude and Codex quota checks share a private persisted cache and respect rate
 limit cooldowns. Herdr and Omarchy show the companion Worker's Quota view (see

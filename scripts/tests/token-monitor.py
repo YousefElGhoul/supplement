@@ -495,6 +495,7 @@ esac
             "install-token-monitor-omarchy.sh",
             "token-monitor-refresh.patch",
             "token-monitor-quota.patch",
+            "token-monitor-attribution.patch",
         ):
             shutil.copyfile(INSTALLER.parent / name, configs / name)
         installer = configs / INSTALLER.name

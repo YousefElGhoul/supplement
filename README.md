@@ -31,6 +31,7 @@ See the [headless agent setup and service guide](dotfiles/token-monitor/.local/s
 ```bash
 python3 scripts/tests/stow.py
 python3 scripts/tests/token-monitor.py
+node --test scripts/tests/token-monitor-attribution.cjs
 node scripts/tests/indicator-hover.cjs
 node scripts/tests/patch-nightlight.cjs
 node --test dotfiles/herdr-app/.config/herdr-app/mods/usage-ghoul/quota.test.mjs

@@ -25,6 +25,7 @@ export TOKEN_MONITOR_SECRET
 export MISE_EXEC_AUTO_INSTALL=0
 helper=$HOME/.local/lib/token-monitor/companion.cjs
 if [[ -f $helper ]]; then export TOKEN_MONITOR_COMPANION_HELPER="$helper"; fi
+export TOKEN_MONITOR_ATTRIBUTION="$HOME/.local/lib/token-monitor/attribution.cjs"
 
 config=${XDG_CONFIG_HOME:-$HOME/.config}/token-monitor
 hub=${TOKEN_MONITOR_HUB_URL:-}
@@ -39,6 +40,6 @@ cd -P -- "${XDG_DATA_HOME:-$HOME/.local/share}/supplement/token-monitor/current"
 exec /usr/bin/mise x node -- node src/agent/agent.js \
   --hub="$hub" \
   --clients=claude,codex,opencode,hermes \
-  --history=true --sessionArchive=true --sync-session-titles=false \
+  --history=true --sessionArchive=true --sync-session-titles="${TOKEN_MONITOR_SYNC_SESSION_TITLES:-true}" \
   --limits=true --limitProviders=claude,codex \
   --limitsRefreshMode=fixed --limitsRefreshMs=900000 "${args[@]}"

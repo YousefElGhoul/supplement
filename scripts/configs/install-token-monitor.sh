@@ -99,7 +99,7 @@ if [[ $action == rollback ]]; then
   exit 0
 fi
 
-patches=("$repo_dir/scripts/configs/token-monitor-refresh.patch" "$repo_dir/scripts/configs/token-monitor-quota.patch")
+patches=("$repo_dir"/scripts/configs/token-monitor-{refresh,quota,attribution}.patch)
 patch_digest=$(for patch in "${patches[@]}"; do sha256sum < "$patch"; done | sha256sum)
 
 stow -d "$repo_dir/dotfiles" -t "$HOME" --no-folding token-monitor
@@ -122,8 +122,7 @@ if [[ $installed != "$revision" || ! -f $current/.supplement-patches ||
     cd -- "$candidate"
     mise x node npm -- npm ci --omit=dev --include=optional --no-audit --no-fund --engine-strict
     mise x node -- node scripts/ensure-vendored-tokscale.js
-    git apply "${patches[0]}"
-    git apply "${patches[1]}"
+    for patch in "${patches[@]}"; do git apply "$patch"; done
     mise x node -- node --check src/agent/agent.js
     printf '%s\n' "$patch_digest" > .supplement-patches
   )
