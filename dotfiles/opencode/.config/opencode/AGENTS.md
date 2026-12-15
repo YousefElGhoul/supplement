@@ -26,3 +26,8 @@ When working on frontend, see if the MCP is available for you in the tools, if n
 - Review diffs and stage only relevant changes; never include unrelated work.
 - Commit or push only when explicitly asked. Do not suggest or ask about either unprompted.
 - Use Conventional Commit messages with a concise subject and a descriptive, factual bullet body.
+
+## Linear
+
+- Write to Linear only through the `linear` MCP server. It acts as this tool's own Linear app, not as the user. Never sign in to Linear as the user.
+- End every issue description, comment, document or status update you write in Linear with a line naming the tool and model, such as `— opencode/<model>` or `— claude-code/<model>`.

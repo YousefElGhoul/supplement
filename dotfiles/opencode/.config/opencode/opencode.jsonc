@@ -8,6 +8,15 @@
         "type": "remote",
         "url": "https://mcp.exa.ai/mcp?login",
       },
+      // Acts as the "opencode" Linear app, not as you. The token is renewed by linear-agent-token.timer.
+      "linear": {
+        "type": "remote",
+        "url": "https://mcp.linear.app/mcp",
+        "oauth": false,
+        "headers": {
+          "authorization": "Bearer {file:~/.config/linear-agents/opencode.token}"
+        }
+      },
       "context7": {
         "type": "remote",
         "url": "https://mcp.context7.com/mcp",
