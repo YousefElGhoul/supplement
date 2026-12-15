@@ -27,7 +27,7 @@ hl.window_rule({
 hl.window_rule({
 	name = "ai-move",
 	match = {
-		class = "^(chatgpt)$",
+		class = "^(chatgpt|com[.]anthropic[.]Claude)$",
 	},
 	workspace = "special:ai",
 })
