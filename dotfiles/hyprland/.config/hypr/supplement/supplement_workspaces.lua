@@ -1,8 +1,9 @@
 local apps_by_workspace = {
 	["special:mail"] = "thunderbird",
-	["special:ai"] = "chatgpt",
 	["special:scratchpad"] = "omawrite",
 }
+
+-- ["special:ai"] = "chatgpt",
 
 hl.on("workspace.created", function(workspace)
 	if workspace and workspace.is_empty then
