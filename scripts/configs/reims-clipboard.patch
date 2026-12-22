@@ -1,0 +1,30 @@
+--- reims-clipboard
++++ reims-clipboard
+@@ -13,2 +13 @@
+-# copy is skipped; on each (re)connection the host's clipboard is pushed, as a guest that just
+-# booted has an empty one.
++# copy is skipped. On connection, baseline both clipboards without transferring their contents.
+@@ -33 +32 @@
+-SSH=(ssh -p "$PORT" -i "$KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=3
++SSH=(ssh -F /dev/null -p "$PORT" -i "$KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=3
+@@ -35 +34 @@
+-  -o UserKnownHostsFile="$HOME/.ssh/reims-macos.known_hosts" -o StrictHostKeyChecking=accept-new
++  -o UserKnownHostsFile="$HOME/.ssh/reims-macos.known_hosts" -o StrictHostKeyChecking=yes
+@@ -45 +44,2 @@
+-  if wl-paste --list-types 2> /dev/null | grep -qx 'x-kde-passwordManagerHint'; then
++  if [[ ! -e $RUNTIME/connected || ${CLIPBOARD_STATE:-} == sensitive ]] ||
++     wl-paste --list-types 2> /dev/null | grep -qx 'x-kde-passwordManagerHint'; then
+@@ -66 +66,2 @@
+-  wl-paste --type text --watch "$0" push &
++  rm -f "$RUNTIME/connected"
++  wl-paste --no-newline --type text --watch "$0" push &
+@@ -79,4 +80,2 @@
+-        # The guest may have rebooted since the last sync: forget it, and give it the host's text.
+-        rm -f "$STATE"
+-        wl-paste --no-newline --type text 2> /dev/null | push || true
+-        sum=$("${SSH[@]}" "$GUEST_ENV pbpaste | md5" 2> /dev/null) || continue
++        remember "$sum"
++        touch "$RUNTIME/connected"
+@@ -98 +97 @@
+-      ((!up)) || { log "guest unreachable; retrying"; up=0; }
++      ((!up)) || { rm -f "$RUNTIME/connected"; log "guest unreachable; retrying"; up=0; }

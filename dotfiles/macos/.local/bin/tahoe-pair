@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -eu
+umask 077
+mkdir -p ~/.ssh ~/macos
+key=$HOME/.ssh/reims-macos
+if [[ ! -e $key ]]; then
+  ssh-keygen -q -t ed25519 -N '' -C tahoe-sharing -f "$key"
+fi
+if [[ ! -S ~/.local/share/reims-ctl/vms/tahoe-gpu/qmp.sock ]]; then
+  read -rp 'Press Enter to boot tahoe-gpu for pairing, or Ctrl+C to cancel. '
+  reims-ctl start tahoe-gpu
+fi
+echo 'Sign in to macOS. In System Settings > General > Sharing, enable Remote Login for your account.'
+echo 'In Mac Terminal, run whoami for your short username and this to see the host fingerprint:'
+echo 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
+read -rp 'Mac short username: ' user
+[[ $user =~ ^[a-zA-Z_][a-zA-Z0-9_.-]*$ ]] || exit 1
+opts=(-F /dev/null -p 10022 -i "$key" -o IdentitiesOnly=yes -o ConnectTimeout=8
+      -o "UserKnownHostsFile=$key.known_hosts" -o HostKeyAlgorithms=ssh-ed25519)
+echo 'Check the fingerprint and enter your Mac password here if prompted.'
+ssh "${opts[@]}" "$user@127.0.0.1" 'umask 077; mkdir -p ~/.ssh && chmod 700 ~/.ssh && read -r pub && { grep -qxF "$pub" ~/.ssh/authorized_keys 2>/dev/null || printf "\n%s\n" "$pub" >> ~/.ssh/authorized_keys; }' <<<"restrict $(cat "$key.pub")"
+ssh "${opts[@]}" -o BatchMode=yes "$user@127.0.0.1" 'command -v pbcopy && command -v pbpaste && command -v md5'
+printf 'REIMS_CLIP_USER=%s\n' "$user" > ~/.config/tahoe-sharing.env
+systemctl --user daemon-reload
+systemctl --user enable "$(realpath ~/.config/systemd/user/tahoe-files.service)" \
+  "$(realpath ~/.config/systemd/user/reims-clipboard.service)"
+systemctl --user restart --no-block tahoe-files.service reims-clipboard.service
+for _ in {1..15}; do
+  if mountpoint -q ~/macos && [[ -e $XDG_RUNTIME_DIR/reims-clipboard/connected ]]; then
+    echo 'Connected: ~/macos and two-way clipboard text. Copied secrets can cross between devices.'
+    exit 0
+  fi
+  sleep 1
+done
+echo 'Check: journalctl --user -u tahoe-files -u reims-clipboard -n 20'
+exit 1
