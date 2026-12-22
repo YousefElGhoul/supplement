@@ -1,0 +1,4 @@
+# Plugin ID, upstream, known-good revision
+monitor-layout https://github.com/kris-1/omarchy-monitor-layout.git d71dba7d4d863e49ad20583105f5282456a46b88
+crmne.lyrics https://github.com/crmne/omarchy-lyrics.git 45c3f67f56236fd249ab833965d9a60a8202b59c
+salah.prayer-times https://github.com/durak1frt-cyber/omarchy-salah.git 7345695c1d29bb4fcc09677e1517d19b92626577

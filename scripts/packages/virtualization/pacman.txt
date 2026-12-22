@@ -1,0 +1,8 @@
+dtc
+libslirp
+openssh
+patch
+spice
+sshfs
+vulkan-tools
+wl-clipboard

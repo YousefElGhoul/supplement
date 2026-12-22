@@ -1,0 +1,5 @@
+# Top-level extensions; VS Code resolves their language helpers.
+anthropic.claude-code
+catppuccin.catppuccin-vsc
+ms-python.python
+ms-toolsai.jupyter

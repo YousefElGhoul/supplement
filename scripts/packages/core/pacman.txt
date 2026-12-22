@@ -1,0 +1,10 @@
+7zip
+curl
+git
+gitleaks
+jq
+kitty
+python
+shellcheck
+stow
+yazi

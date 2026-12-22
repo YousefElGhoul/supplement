@@ -1,0 +1,3 @@
+psmisc
+v4l-utils
+wayvnc

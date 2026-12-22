@@ -1,0 +1,4 @@
+freedownloadmanager-bin
+linear-desktop-bin
+slipmat
+solomd-bin
