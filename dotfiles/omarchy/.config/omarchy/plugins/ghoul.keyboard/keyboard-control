@@ -2,6 +2,14 @@
 set -euo pipefail
 
 device="at-translated-set-2-keyboard"
+override="$HOME/.config/supplement/hardware.conf"
+if [[ -f $override ]]; then
+  name=$(sed -n 's/^keyboard=//p' "$override")
+  if [[ -n $name ]]; then
+    [[ $name =~ ^[a-zA-Z0-9_.:-]+$ ]] || exit 64
+    device=$name
+  fi
+fi
 state_dir="$HOME/.local/state/omarchy/toggles/hypr"
 state_file="$state_dir/laptop-keyboard-disabled"
 

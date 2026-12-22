@@ -1,4 +1,13 @@
 *.env
+*.env.*
+*.token
+*.key
+*.pem
+*.secret
+?*.local
+?*.local.*
+credentials.json
+hosts.yml
 __pycache__/
 *.py[cod]
 # Herdr writes defaults and runtime state into its Stow-linked root.

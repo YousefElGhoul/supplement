@@ -4,6 +4,9 @@
     "layout": {
       "center": [
         {
+          "id": "omarchy.weather"
+        },
+        {
           "format": "ddd d MMM HH:mm",
           "formatAlt": "d MMMM 'W'ww yyyy",
           "id": "omarchy.clock",
@@ -45,22 +48,25 @@
           "id": "omarchy.keyboard-layout"
         },
         {
-          "id": "ghoul.agents"
+          "id": "omarchy.agents"
         },
         {
           "id": "ghoul.token-monitor-agents"
         },
         {
-          "id": "omarchy.bluetooth"
+          "id": "ghoul.network"
         },
         {
           "id": "omarchy.tailscale"
         },
         {
-          "id": "ghoul.network"
+          "id": "omarchy.mv7plus"
         },
         {
           "id": "omarchy.audio"
+        },
+        {
+          "id": "omarchy.bluetooth"
         },
         {
           "id": "monitor-layout"
@@ -78,27 +84,31 @@
     },
     "position": "top"
   },
+  "cloneSourceRestores": [
+    "monitor-layout"
+  ],
+  "disabledPlugins": [
+    "omarchy.monitor"
+  ],
   "dock": {
+    "background": "glassy",
     "pinned": [
       "org.gnome.Nautilus",
-      "chromium",
+      "zen",
+      "herdr-app",
+      "Linear",
+      "obsidian",
       "omacalc",
-      "omawrite",
-      "foot",
+      "kitty",
       "X",
       "YouTube"
-    ]
+    ],
+    "visibility": "hidden"
   },
   "idle": {
     "lock": 300,
     "screensaver": 150
   },
   "plugins": [],
-  "version": 1,
-  "disabledPlugins": [
-    "omarchy.monitor"
-  ],
-  "cloneSourceRestores": [
-    "monitor-layout"
-  ]
+  "version": 1
 }
