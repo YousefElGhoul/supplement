@@ -1,0 +1,7 @@
+helium-browser-bin
+heroic-games-launcher-bin
+ladybird-bin
+llama-cpp
+lmstudio-bin
+prismlauncher
+steam

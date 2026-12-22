@@ -1,0 +1,15 @@
+[Unit]
+Description=Share new clipboard text with Tahoe
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+EnvironmentFile=%h/.config/tahoe-sharing.env
+RuntimeDirectory=reims-clipboard
+RuntimeDirectoryMode=0700
+ExecStart=%h/.local/bin/reims-clipboard run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

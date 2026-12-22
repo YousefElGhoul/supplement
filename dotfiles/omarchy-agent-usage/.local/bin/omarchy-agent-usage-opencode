@@ -1,0 +1,339 @@
+#!/usr/bin/python3
+"""Write OpenCode V2 usage in the stock Omarchy agents record format."""
+
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+import time
+from zoneinfo import ZoneInfo
+
+HOME = Path.home()
+STATE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state"))
+USAGE_DIR = STATE / "omarchy/agents/usage"
+BASELINE_FILE = STATE / "omarchy/agents/opencode-v2-baseline.json"
+MERGE_STATE = STATE / "omarchy/agents/opencode-v2-codex-merge.json"
+HERMES_DB = HOME / ".hermes/state.db"
+MISE = "/usr/bin/mise"
+
+
+def local_zone():
+    try:
+        target = Path("/etc/localtime").resolve().as_posix()
+        return ZoneInfo(target.split("/zoneinfo/", 1)[1])
+    except (OSError, ValueError, IndexError):
+        return dt.datetime.now().astimezone().tzinfo
+
+
+ZONE = local_zone()
+ZONE_NAME = getattr(ZONE, "key", "UTC")
+
+
+def api(operation, params):
+    command = [MISE, "x", "opencode", "--", "opencode", "api", operation]
+    for key, value in params.items():
+        command.extend(("--param", f"{key}={value}"))
+    result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=90)
+    payload = json.loads(result.stdout)
+    data = payload.get("data", payload)
+    if not isinstance(data, dict):
+        raise ValueError(f"Unexpected OpenCode stats response for {operation}")
+    return data
+
+
+def millis(value):
+    return int(value.timestamp() * 1000)
+
+
+def day_window(day):
+    start = dt.datetime.combine(day, dt.time.min, ZONE)
+    end = dt.datetime.combine(day + dt.timedelta(days=1), dt.time.min, ZONE)
+    return millis(start), millis(end) - 1
+
+
+def token_buckets(stats):
+    buckets = {}
+    for row in stats.get("models", []):
+        model = row.get("model") or {}
+        # Keep this record aligned with Omarchy's Codex collector: other
+        # providers already have their own records and rate-limit sources.
+        if model.get("providerID") != "openai":
+            continue
+        raw = row.get("tokens") or {}
+        cache = raw.get("cache") or {}
+        model_id = str(model.get("id") or "unknown")
+        bucket = buckets.setdefault(model_id, {
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+        })
+        bucket["inputTokens"] += int(raw.get("input") or 0)
+        bucket["outputTokens"] += int(raw.get("output") or 0) + int(raw.get("reasoning") or 0)
+        bucket["cacheReadInputTokens"] += int(cache.get("read") or 0)
+        bucket["cacheCreationInputTokens"] += int(cache.get("write") or 0)
+    return buckets
+
+
+def token_total(bucket):
+    return sum(bucket.values())
+
+
+def total_for_models(buckets):
+    return sum(token_total(bucket) for bucket in buckets.values())
+
+
+def collect_hermes_usage(today, recent_dates):
+    models = {}
+    daily = {}
+    if not HERMES_DB.exists():
+        return models, daily
+
+    uri = f"file:{HERMES_DB}?mode=ro"
+    with sqlite3.connect(uri, uri=True, timeout=5) as db:
+        rows = db.execute("""
+            SELECT u.model, u.input_tokens, u.output_tokens, u.reasoning_tokens,
+                   u.cache_read_tokens, u.cache_write_tokens,
+                   COALESCE(u.last_seen, u.first_seen)
+            FROM session_model_usage AS u
+            WHERE u.billing_provider = 'openai-codex'
+        """)
+        for model, input_tokens, output_tokens, reasoning, cache_read, cache_write, seen in rows:
+            name = str(model or "unknown")
+            bucket = models.setdefault(name, {
+                "inputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+            })
+            bucket["inputTokens"] += int(input_tokens or 0)
+            bucket["outputTokens"] += int(output_tokens or 0) + int(reasoning or 0)
+            bucket["cacheReadInputTokens"] += int(cache_read or 0)
+            bucket["cacheCreationInputTokens"] += int(cache_write or 0)
+
+            # shortcut: Hermes aggregates per session/model/task; daily splits
+            # use last-seen day until request-level usage is available.
+            if seen is not None:
+                day = dt.datetime.fromtimestamp(float(seen), ZONE).date().isoformat()
+                if day == today.isoformat() or day in recent_dates:
+                    day_models = daily.setdefault(day, {})
+                    day_bucket = day_models.setdefault(name, {
+                        "inputTokens": 0,
+                        "outputTokens": 0,
+                        "cacheReadInputTokens": 0,
+                        "cacheCreationInputTokens": 0,
+                    })
+                    row_bucket = {
+                        "inputTokens": int(input_tokens or 0),
+                        "outputTokens": int(output_tokens or 0) + int(reasoning or 0),
+                        "cacheReadInputTokens": int(cache_read or 0),
+                        "cacheCreationInputTokens": int(cache_write or 0),
+                    }
+                    for field, value in row_bucket.items():
+                        day_bucket[field] += value
+    return models, daily
+
+
+def baseline_date():
+    """Start after the newest day already represented by stock Codex stats."""
+    if BASELINE_FILE.exists():
+        saved = json.loads(BASELINE_FILE.read_text())
+        return dt.date.fromisoformat(saved["fromDate"])
+
+    codex_record = USAGE_DIR / "codex.json"
+    last_stock_day = None
+    if codex_record.exists():
+        record = json.loads(codex_record.read_text())
+        dates = [str(day) for day in record.get("activeDates", [])]
+        if dates:
+            last_stock_day = max(dt.date.fromisoformat(day) for day in dates)
+    start = last_stock_day + dt.timedelta(days=1) if last_stock_day else dt.date.today()
+    BASELINE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    BASELINE_FILE.write_text(json.dumps({"fromDate": start.isoformat()}) + "\n")
+    return start
+
+
+def collect_supplement():
+    today = dt.datetime.now(ZONE).date()
+    now_ms = int(time.time() * 1000)
+    first_day = baseline_date()
+    recent_dates = [today - dt.timedelta(days=offset) for offset in range(6, -1, -1)]
+    hermes_models, hermes_daily = collect_hermes_usage(
+        today, {day.isoformat() for day in recent_dates}
+    )
+
+    recent_days = []
+    today_models = {}
+    active_dates = []
+    for day in recent_dates:
+        buckets = {}
+        if day >= first_day:
+            start_ms, end_ms = day_window(day)
+            stats = api("experimental.session.stats", {
+                "from": start_ms,
+                "to": min(end_ms, now_ms),
+                "timezone": ZONE_NAME,
+                "tools": "none",
+            })
+            buckets = token_buckets(stats)
+        hermes_day_models = hermes_daily.get(day.isoformat(), {})
+        count = total_for_models(buckets) + total_for_models(hermes_day_models)
+        recent_days.append({"date": day.isoformat(), "messageCount": count})
+        if count:
+            active_dates.append(day.isoformat())
+        if day == today:
+            today_models = {model: token_total(bucket) for model, bucket in buckets.items()}
+            for model, bucket in hermes_day_models.items():
+                today_models[model] = today_models.get(model, 0) + token_total(bucket)
+
+    all_models = {}
+    all_steps = 0
+    # Model totals are all-time, unlike recent daily usage. The legacy stock
+    # collector already counted older OpenAI messages, so merge_into_codex
+    # subtracts those per-model component totals from this V2 snapshot.
+    stats = api("experimental.session.stats", {
+        "from": 0,
+        "to": now_ms,
+        "timezone": ZONE_NAME,
+        "tools": "none",
+    })
+    all_models = token_buckets(stats)
+    all_steps = sum(
+        int(row.get("steps") or 0)
+        for row in stats.get("models", [])
+        if (row.get("model") or {}).get("providerID") == "openai"
+    )
+
+    all_active = total_for_models(all_models) > 0 or bool(active_dates) or bool(hermes_models)
+    return {
+        "recentDays": recent_days,
+        "activeDates": active_dates,
+        "modelUsage": all_models,
+        "todayTotalTokens": sum(today_models.values()),
+        "todayTokensByModel": today_models,
+        "hermesModelUsage": hermes_models,
+        "todayPrompts": sum(
+            int(row.get("steps") or 0)
+            for row in stats.get("models", [])
+            if (row.get("model") or {}).get("providerID") == "openai"
+        ) if today >= first_day else 0,
+        "totalPrompts": all_steps,
+        "active": all_active,
+    }
+
+
+def merge_into_codex(supplement):
+    codex_path = USAGE_DIR / "codex.json"
+    current = json.loads(codex_path.read_text()) if codex_path.exists() else {
+        "schemaVersion": 1, "id": "codex", "name": "Codex", "ready": True,
+        "hasLocalStats": True, "hasPromptStats": True,
+    }
+    current_hash = hashlib.sha256(json.dumps(current, sort_keys=True).encode()).hexdigest()
+    state = json.loads(MERGE_STATE.read_text()) if MERGE_STATE.exists() else {}
+    supplement_hash = hashlib.sha256(json.dumps(supplement, sort_keys=True).encode()).hexdigest()
+
+    if (current_hash == state.get("writtenHash")
+            and supplement_hash == state.get("supplementHash")):
+        return current
+
+    # If codex.json is the previous merged output, start from the saved stock
+    # record so each scheduled run adds V2 usage exactly once. A stock refresh
+    # changes the file hash; that becomes the new unmodified base.
+    if current_hash == state.get("writtenHash") and isinstance(state.get("baseRecord"), dict):
+        base_record = state["baseRecord"]
+    else:
+        base_record = current
+
+    # Never mutate the saved stock record while applying the supplement.
+    merged = json.loads(json.dumps(base_record))
+    merged["id"] = "codex"
+    merged["name"] = str(base_record.get("name") or "Codex")
+    merged["ready"] = True
+    merged["todayTotalTokens"] = int(base_record.get("todayTotalTokens") or 0) + supplement["todayTotalTokens"]
+    merged["todayPrompts"] = int(base_record.get("todayPrompts") or 0) + supplement["todayPrompts"]
+
+    today_by_model = dict(base_record.get("todayTokensByModel") or {})
+    for model, count in supplement["todayTokensByModel"].items():
+        today_by_model[model] = int(today_by_model.get(model) or 0) + count
+    merged["todayTokensByModel"] = today_by_model
+
+    model_usage = json.loads(json.dumps(base_record.get("modelUsage") or {}))
+    for model, bucket in supplement["modelUsage"].items():
+        legacy_bucket = base_record.get("modelUsage", {}).get(model, {})
+        # The legacy and V2 databases share migrated/overlapping sessions.
+        # Treat legacy token components as already included in the combined
+        # history, and only add the positive per-component V2 remainder.
+        delta = {
+            field: max(0, int(value) - int(legacy_bucket.get(field) or 0))
+            for field, value in bucket.items()
+        }
+        existing = model_usage.setdefault(model, {
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+        })
+        for field, value in delta.items():
+            existing[field] = int(existing.get(field) or 0) + value
+    for model, bucket in supplement.get("hermesModelUsage", {}).items():
+        existing = model_usage.setdefault(model, {
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+        })
+        for field, value in bucket.items():
+            existing[field] = int(existing.get(field) or 0) + int(value)
+    merged["modelUsage"] = model_usage
+
+    days = {str(row.get("date")): dict(row) for row in (base_record.get("recentDays") or [])}
+    for extra in supplement["recentDays"]:
+        day = extra["date"]
+        row = days.get(day)
+        if row is None:
+            row = {"date": day, "messageCount": 0}
+            days[day] = row
+        row["messageCount"] = int(row.get("messageCount") or 0) + extra["messageCount"]
+    merged["recentDays"] = sorted(days.values(), key=lambda row: row["date"])[-7:]
+
+    active_dates = set(str(day) for day in (base_record.get("activeDates") or []))
+    active_dates.update(supplement["activeDates"])
+    merged["activeDates"] = sorted(active_dates)
+    merged["activeDays"] = max(int(base_record.get("activeDays") or 0), len(active_dates))
+
+    # Keep Omarchy's stock timestamp and all account limits untouched.
+    USAGE_DIR.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(codex_path, merged)
+    written_hash = hashlib.sha256(json.dumps(merged, sort_keys=True).encode()).hexdigest()
+    write_json_atomic(MERGE_STATE, {
+        "writtenHash": written_hash,
+        "supplementHash": supplement_hash,
+        "baseRecord": base_record,
+    })
+    return merged
+
+
+def write_json_atomic(path, value):
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(value, stream, separators=(",", ":"))
+            stream.write("\n")
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
+def main():
+    supplement = collect_supplement()
+    record = merge_into_codex(supplement)
+    print(json.dumps({"provider": "codex", "todayTotalTokens": record["todayTotalTokens"], "activeDays": record["activeDays"]}))
+
+
+if __name__ == "__main__":
+    main()

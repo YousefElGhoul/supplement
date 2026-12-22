@@ -1,0 +1,6 @@
+bubblewrap
+chromium
+claude-desktop
+hermes-desktop
+openai-codex-desktop
+patch

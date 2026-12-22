@@ -1,0 +1,6 @@
+[Unit]
+Description=Renew the Linear tokens for Claude Code and opencode
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/linear-agent-token --refresh-all

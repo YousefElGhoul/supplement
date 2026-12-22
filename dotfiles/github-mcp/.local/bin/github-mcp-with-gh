@@ -1,0 +1,14 @@
+#!/bin/sh
+# Retrieve the GitHub CLI OAuth credential without storing it in Hermes config.
+set -eu
+# Resolve gh through mise without the noisy ~/.local/bin/gh bootstrap launcher.
+GITHUB_PERSONAL_ACCESS_TOKEN="$(mise exec -- gh auth token --hostname github.com)" || {
+    printf '%s\n' 'GitHub CLI credential lookup failed; run gh auth login --hostname github.com --web.' >&2
+    exit 1
+}
+if [ -z "$GITHUB_PERSONAL_ACCESS_TOKEN" ]; then
+    printf '%s\n' 'GitHub CLI returned an empty credential.' >&2
+    exit 1
+fi
+export GITHUB_PERSONAL_ACCESS_TOKEN
+exec "$HOME/.local/bin/github-mcp-server" "$@"

@@ -1,0 +1,7 @@
+[Unit]
+Description=Merge OpenCode V2 usage into Omarchy Codex stats
+After=opencode.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/omarchy-agent-usage-opencode

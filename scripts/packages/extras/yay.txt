@@ -1,0 +1,5 @@
+# Filmcraft is installed through Craft Launcher, outside the AUR.
+climat
+craft-launcher-bin
+terminal-browser-bin
+xclicker

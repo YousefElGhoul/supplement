@@ -1,0 +1,35 @@
+# A profile selects Stow packages, toolchains and scripts/packages/<profile>/.
+# The ordinary install stops short of VM downloads and optional applications.
+[core]
+stow = ["bash", "git", "kitty"]
+
+[development]
+requires = ["core"]
+stow = ["gh", "herdr-app", "lazydocker", "lazygit", "mise", "tmux", "tmuxp", "vscode", "zed"]
+tools = ["java", "python", "uv", "go", "gh", "ghui", "node", "npm", "pnpm", "gcloud", "vercel"]
+
+[ai]
+requires = ["development"]
+stow = ["claude", "github-mcp", "linear", "omarchy-agent-usage", "opencode", "playwright", "token-monitor"]
+tools = ["claude", "opencode", "codex", "copilot", "playwright", "npm:@playwright/mcp", "pypi:huggingface_hub"]
+
+[desktop]
+requires = ["core"]
+stow = ["autostart", "omarchy"]
+
+[laptop]
+requires = ["desktop", "ai"]
+stow = ["hyprland"]
+
+[virtualization]
+requires = ["core"]
+stow = ["macos"]
+
+[standard]
+requires = ["laptop"]
+
+[full]
+requires = ["standard", "virtualization", "extras"]
+
+[extras]
+requires = ["desktop"]

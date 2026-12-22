@@ -7,18 +7,25 @@ repo_dir=${SUPPLEMENT_REPO:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pw
 stow_dir=$repo_dir/dotfiles
 home=$HOME
 dry_run=false
-if [[ ${1:-} == --dry-run && $# -eq 1 ]]; then
-  dry_run=true
-elif [[ $# -gt 0 ]]; then
-  echo "Usage: $0 [--dry-run]" >&2
-  exit 2
-fi
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+profile='' package_filter='' selected=''
+while (($#)); do
+  case "$1" in
+    --dry-run) dry_run=true ;;
+    --package) package_filter=${2:?missing package}; shift ;;
+    --profile) profile=${2:?missing profile}; shift ;;
+    *) echo "Usage: $0 [--dry-run] [--profile NAME | --package NAME,...]" >&2; exit 2 ;;
+  esac
+  shift
+done
+selected=$(python3 -B "$script_dir/lib/profiles.py" "$profile" "$package_filter")
 
 packages=()
 herdr=false
 for path in "$stow_dir"/*; do
   [[ -d $path ]] || continue
   package=${path##*/}
+  grep -Fxq -- "$package" <<<"$selected" || continue
   [[ $package == bashrc ]] && continue
   [[ -n $(find "$path" -type f -print -quit) ]] || continue
   if [[ $package == herdr-app ]]; then
@@ -173,8 +180,9 @@ for package in "${packages[@]}"; do
   root=$stow_dir/$package
   while IFS= read -r -d '' source; do
     relative=${source#"$root"/}
+    [[ ${relative##*/} != LICENSE ]] || continue
     # Secrets stay local even if an ignored copy exists in the package.
-    [[ $source == *.env ]] && continue
+    [[ /$relative =~ /(([^/]*\.env|[^/]+\.local)(\.[^/]*)?|[^/]*\.(token|key|pem|secret)|credentials\.json|hosts\.yml)(/|$) ]] && continue
     [[ ! -L $source ]] || die "Source symlinks need explicit review: $source"
     [[ -d $source ]] && continue
     [[ -z ${files[$relative]+set} ]] || die "Packages both supply $relative"
@@ -220,7 +228,7 @@ for relative in "${!files[@]}"; do
 done
 
 # OpenCode V2 uses one cli.json. Retire obsolete files without following their links.
-if [[ -d $stow_dir/opencode ]]; then
+if grep -Fxq opencode <<<"$selected"; then
   for name in cli.jsonc tui.json tui.jsonc; do
     relative=.config/opencode/$name
     if ! under_conflict "$relative" && present "$home/$relative"; then
@@ -259,7 +267,7 @@ if ((${#conflicts[@]})); then
   done
 fi
 
-command=(stow -d "$stow_dir" -t "$home" '--ignore=.*\.env$' --no-folding)
+command=(stow -d "$stow_dir" -t "$home" '--ignore=(^|/)(([^/]*\.env|[^/]+\.local)(\.[^/]*)?|[^/]*\.(token|key|pem|secret)|credentials\.json|hosts\.yml)$' --no-folding)
 if $dry_run; then
   if ((${#conflicts[@]})); then
     # Stow cannot simulate removal of targets that still exist.

@@ -18,8 +18,10 @@ Claude Code registers both at user scope; manage them per project with `/mcp`.
 Use `localhost` for development servers. Bubblewrap shares the network but
 keeps your home and project files out of the browser sandbox.
 
-The normal setup installs `bubblewrap`, `libxml2-legacy` and the AUR package
-`icu74`, then runs `scripts/configs/install-playwright-mcp.sh`. Run that script
+The AI profile installs `bubblewrap` and runs
+`scripts/configs/install-playwright-mcp.sh`. Older WebKit builds may require
+`libxml2-legacy` and `icu74`; the launcher also supports a private compatibility
+tree under `~/.local/share/playwright-mcp/compat/usr/lib`. Run that script
 again after switching Claude accounts. The launcher uses Mise's `@playwright/mcp`
 to install matching browsers in `~/.cache/playwright-mcp/browsers`. To prefetch
 after an update, run `playwright-mcp-sandbox --prepare`. Check `install.log`
@@ -52,7 +54,7 @@ python3 scripts/configs/jevvy-key.py
 
 Paste the key at the hidden prompt. Jevvy needs an API key even if OpenCode is
 already signed in through OAuth. The script saves the key to the gitignored
-`dotfiles/opencode/.config/opencode/jevvy.env`, sets `OPENCODE_API_KEY` in
+`~/.config/opencode/jevvy.env`, sets `OPENCODE_API_KEY` in
 OpenCode's private service settings, restarts the service, and checks Jevvy's
 status. Both files are written with owner-only permissions. To reapply a saved
 key, run the script again and press Enter at the prompt.

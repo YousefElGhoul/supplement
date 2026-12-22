@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=macOS Tahoe
+Comment=Start the GPU-accelerated Tahoe VM
+Exec=macos start
+Icon=macos-tahoe
+Terminal=false
+Categories=System;Emulator;
+Keywords=Reims;QEMU;Mac;Virtual Machine;

@@ -11,16 +11,35 @@
     "sidebar": "auto",
     "scrollbar": false,
     "thinking": "show",
-    "grouping": "auto",
+    "grouping": "none",
     "new_location": "inherit",
-    "permissions": "prompt"
+    "permissions": "prompt",
+    "image_preview": false
   },
   "animations": true,
   "prompt": {
-    "image_preview": true
+    "image_preview": true,
+    "paste": "compact"
   },
   "tabs": {
-    "indicators": "numbers"
+    "indicators": "numbers",
+    "mode": "auto",
+    "scope": "cwd"
   },
-  "plugins": ["./herdr-opencode"]
+  "plugins": [
+    "./herdr-opencode"
+  ],
+  "mouse": true,
+  "debug": {
+    "devtools": false
+  },
+  "terminal": {
+    "title": true
+  },
+  "highlights": true,
+  "attention": {
+    "volume": 0.9999999999999999,
+    "sound": true,
+    "notifications": true
+  }
 }

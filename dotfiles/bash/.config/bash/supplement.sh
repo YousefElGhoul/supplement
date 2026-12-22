@@ -8,8 +8,6 @@ esac
 # Load Angular CLI autocompletion.
 # source <(ng completion script)
 
-alias code='codium'
-
 alias dev='tmuxp load laptop-dev'
 alias ddev='tmuxp load laptop-docker-dev'
 alias adev='tmuxp load laptop-ai-dev'
@@ -36,4 +34,17 @@ alias edit-rc='nvim ~/.bashrc'
 alias edit-my-rc='nvim ~/supplement/dotfiles/bash/.config/bash/supplement.sh'
 alias rsource='source ~/.bashrc'
 
-alias virt-manager='/usr/bin/python /usr/bin/virt-manager'
+alias macos='~/.local/bin/macos'
+
+alias supp='cd ~/supplement'
+supplement() {
+  local action=${1:-doctor}
+  if (($#)); then shift; fi
+  case "$action" in
+    adopt|diff|stow)
+      if [[ ${1:-} && $1 != -* ]]; then set -- --package "$@"; fi ;;
+    setup|doctor|test|update) ;;
+    *) echo 'Usage: supplement {doctor|diff|adopt|stow|setup|test|update}' >&2; return 2 ;;
+  esac
+  "$HOME/supplement/scripts/$action.sh" "$@"
+}

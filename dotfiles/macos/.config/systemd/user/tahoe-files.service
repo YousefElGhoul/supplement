@@ -1,0 +1,15 @@
+[Unit]
+Description=Mount the Tahoe VM home over SSHFS
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+EnvironmentFile=%h/.config/tahoe-sharing.env
+ExecStartPre=/bin/bash -c 'until test -S %h/.local/share/reims-ctl/vms/tahoe-gpu/qmp.sock; do sleep 5; done'
+TimeoutStartSec=infinity
+ExecStart=%h/.local/opt/sshfs -f -F /dev/null -p 10022 -o IdentityFile=%h/.ssh/reims-macos,IdentitiesOnly=yes,BatchMode=yes,StrictHostKeyChecking=yes,UserKnownHostsFile=%h/.ssh/reims-macos.known_hosts,ConnectTimeout=4,ServerAliveInterval=5,ServerAliveCountMax=2,auto_unmount,noexec,nosuid,nodev ${REIMS_CLIP_USER}@127.0.0.1: %h/macos
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

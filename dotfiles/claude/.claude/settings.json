@@ -1,7 +1,8 @@
 {
   "attribution": {
     "commit": "",
-    "pr": ""
+    "pr": "",
+    "sessionUrl": false
   },
   "permissions": {
     "allow": [
@@ -26,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash '/home/ghoul/.claude/hooks/herdr-agent-state.sh' session",
+            "command": "bash \"$HOME/.claude/hooks/herdr-agent-state.sh\" session",
             "timeout": 10
           }
         ]
@@ -42,5 +43,10 @@
   "preferredNotifChannel": "auto",
   "autoContinueAtUsageLimit": true,
   "remoteControlAtStartup": true,
-  "agentPushNotifEnabled": true
+  "agentPushNotifEnabled": true,
+  "deniedMcpServers": [
+    {
+      "serverName": "claude.ai Linear"
+    }
+  ]
 }

@@ -20,16 +20,9 @@ if ! command -v npx >/dev/null; then
   npx=(mise x node -- npx)
 fi
 
-# Skills used to be Stow-managed: drop links left behind by the removed package.
+# Keep unrelated and broken links for manual review.
 skills_dir=$HOME/.agents/skills
 claude_skills_dir=$HOME/.claude/skills
-if ! $dry_run && [[ -d $skills_dir ]]; then
-  find "$skills_dir" -xtype l -delete
-  find "$skills_dir" -mindepth 1 -depth -type d -empty -delete
-  if [[ -d $claude_skills_dir ]]; then
-    find "$claude_skills_dir" -maxdepth 1 -xtype l -delete
-  fi
-fi
 
 while IFS= read -r skill_file; do
   skill_dir=${skill_file%/SKILL.md}
@@ -50,6 +43,7 @@ done < <(find "$repo_dir/skills" -mindepth 2 -maxdepth 2 -type f -name SKILL.md 
 # Re-adding a skill fetches its latest upstream version into ~/.agents/skills
 # and links it for each agent, so this one command both installs and updates.
 while read -r source skill; do
+  if [[ ${SUPPLEMENT_MISSING_ONLY:-0} == 1 && -f $skills_dir/$skill/SKILL.md ]]; then continue; fi
   command=("${npx[@]}" --yes skills add "$source" --skill "$skill" --global --agent claude-code --agent opencode --yes)
   if $dry_run; then
     printf '[dry-run]'

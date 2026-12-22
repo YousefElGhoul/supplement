@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const configDir = path.resolve(__dirname, '../../dotfiles/omarchy/.config/omarchy');
 const { bar } = JSON.parse(fs.readFileSync(path.join(configDir, 'shell.json'), 'utf8'));
 assert.equal('centerAnchor' in bar, false);
-assert.deepEqual(bar.layout.center.map(entry => entry.id), ['omarchy.clock']);
+assert.deepEqual(bar.layout.center.map(entry => entry.id), ['omarchy.weather', 'omarchy.clock']);
 assert(bar.layout.centerBegin.some(entry => entry.id === 'omarchy.indicators'));
 assert(bar.layout.centerEnd.some(entry => entry.id === 'ghoul.indicators'));
 
@@ -36,4 +36,4 @@ for (const [dimension, orientation] of [['Width', 'Horizontal'], ['Height', 'Ver
     assert.equal(size, expected, `${orientation}: active=${activeSize}, inactive=${inactiveSize}, hovered=${hovered}`);
   }
 }
-console.log('PASS: clock-centered layout and horizontal/vertical indicator hover sizing');
+console.log('PASS: weather and clock layout and horizontal/vertical indicator hover sizing');

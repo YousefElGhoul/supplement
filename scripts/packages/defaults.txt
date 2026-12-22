@@ -1,0 +1,23 @@
+# MIME type and desktop file; skip handlers absent on this host.
+inode/directory org.gnome.Nautilus.desktop
+text/plain omarchy-launch-editor.desktop
+text/markdown solomd.desktop
+text/x-markdown solomd.desktop
+application/pdf org.gnome.Papers.desktop
+application/json chromium.desktop
+image/png omaview.desktop
+image/jpeg omaview.desktop
+image/gif omaview.desktop
+image/webp omaview.desktop
+image/bmp omaview.desktop
+image/tiff omaview.desktop
+image/heif omaview.desktop
+video/mp4 omaview.desktop
+text/html zen.desktop
+x-scheme-handler/http zen.desktop
+x-scheme-handler/https zen.desktop
+x-scheme-handler/mailto org.mozilla.Thunderbird.desktop
+x-scheme-handler/claude com.anthropic.Claude.desktop
+x-scheme-handler/notion com.notion.app.desktop.notion.desktop
+x-scheme-handler/postman postman.desktop
+x-scheme-handler/magnet freedownloadmanager_magnet_up.desktop
