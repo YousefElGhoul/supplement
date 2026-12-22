@@ -112,6 +112,7 @@ else
   "$repo_dir/scripts/stow.sh"
   "$repo_dir/scripts/configs/install-bash-hook.sh"
   "$repo_dir/scripts/configs/update-lazycommit.sh"
+  "$repo_dir/scripts/configs/update-sstop.sh"
   $no_pkg || "$repo_dir/scripts/configs/install-skills.sh"
   $no_pkg || "$repo_dir/scripts/configs/install-token-monitor.sh"
 fi
