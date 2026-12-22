@@ -6,5 +6,10 @@
       "model": "jev-1.13-free",
       "opencodeCredential": "opencode"
     }
+  },
+  "permissions": {
+    "opencode": {
+      "enabled": true
+    }
   }
 }

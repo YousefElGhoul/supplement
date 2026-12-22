@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Codex usage from all OpenCode harnesses
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

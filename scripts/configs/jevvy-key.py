@@ -22,9 +22,15 @@ def write_private(path, text):
 
 
 def main():
-    repo = Path(__file__).resolve().parents[2]
-    env_file = repo / "dotfiles/opencode/.config/opencode/jevvy.env"
     config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    if (
+        (config_home / "opencode")
+        .resolve()
+        .is_relative_to(Path(__file__).resolve().parents[2])
+    ):
+        raise SystemExit("Keep OpenCode credentials outside the checkout")
+    env_file = config_home / "opencode/jevvy.env"
+    env_file.parent.mkdir(parents=True, exist_ok=True)
     service_file = config_home / "opencode/service.json"
     prefix = "OPENCODE_API_KEY="
 

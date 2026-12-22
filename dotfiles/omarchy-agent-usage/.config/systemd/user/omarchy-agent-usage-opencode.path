@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch stock Codex usage record for refreshes
+
+[Path]
+PathChanged=%h/.local/state/omarchy/agents/usage/codex.json
+Unit=omarchy-agent-usage-opencode.service
+
+[Install]
+WantedBy=default.target

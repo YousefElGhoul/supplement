@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Prints a Linear token that acts as an OAuth app (Claude Code or opencode), not as you.
+#
+#   linear-agent-token claude-code            prints the token
+#   linear-agent-token claude-code --headers  prints {"Authorization": "Bearer ..."} for Claude Code's headersHelper
+#   linear-agent-token --refresh-all          renews every app's token; run daily by linear-agent-token.timer
+#
+# Each app's client ID and secret live in ~/.config/linear-agents/<app>.env:
+#   LINEAR_CLIENT_ID=...
+#   LINEAR_CLIENT_SECRET=...
+# The token is cached beside it in <app>.token and renewed after 20 days. Linear's tokens last 30.
+set -euo pipefail
+umask 077
+
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/linear-agents"
+renew_after_days=20
+
+fetch() {
+	local app=$1 env="$dir/$1.env" token="$dir/$1.token"
+	if [[ ! -r $env ]]; then
+		echo "linear-agent-token: $env is missing" >&2
+		return 1
+	fi
+	local LINEAR_CLIENT_ID='' LINEAR_CLIENT_SECRET=''
+	# shellcheck source=/dev/null
+	source "$env"
+	if [[ -z $LINEAR_CLIENT_ID || -z $LINEAR_CLIENT_SECRET ]]; then
+		echo "linear-agent-token: fill in LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET in $env" >&2
+		return 1
+	fi
+	local answer
+	# The secret goes through stdin, so it never appears in the process list.
+	answer=$(printf 'user = "%s:%s"\n' "$LINEAR_CLIENT_ID" "$LINEAR_CLIENT_SECRET" |
+		curl --silent --show-error --fail-with-body --max-time 8 --config - \
+			--data grant_type=client_credentials --data scope=read,write \
+			https://api.linear.app/oauth/token) || {
+		echo "linear-agent-token: Linear refused the $app app" >&2
+		return 1
+	}
+	local fresh
+	fresh=$(jq -er .access_token <<<"$answer") || {
+		echo "linear-agent-token: no token in Linear's answer for $app" >&2
+		return 1
+	}
+	local tmp
+	tmp=$(mktemp "$dir/$app.token.XXXXXXXX")
+	printf '%s' "$fresh" >"$tmp"
+	mv -T "$tmp" "$token"
+}
+
+current() {
+	local token="$dir/$1.token"
+	if [[ ! -s $token || -n $(find "$token" -mtime +"$renew_after_days" 2>/dev/null) ]]; then
+		fetch "$1" || return 1
+	fi
+	cat "$token"
+}
+
+case "${1:-}" in
+--refresh-all)
+	status=0
+	for env in "$dir"/*.env; do
+		[[ -e $env ]] || continue
+		app=$(basename "$env" .env)
+		token="$dir/$app.token"
+		if [[ ! -s $token || -n $(find "$token" -mtime +"$renew_after_days" 2>/dev/null) ]]; then
+			fetch "$app" || status=1
+		fi
+	done
+	exit $status
+	;;
+'' | -*)
+	sed -n '2,12p' "$0" >&2
+	exit 2
+	;;
+*)
+	[[ $1 =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
+	token=$(current "$1")
+	if [[ ${2:-} == --headers ]]; then
+		printf '%s' "$token" | jq -cRs '{Authorization: ("Bearer " + .)}'
+	else
+		printf '%s\n' "$token"
+	fi
+	;;
+esac
