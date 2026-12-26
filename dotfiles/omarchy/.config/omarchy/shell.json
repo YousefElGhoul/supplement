@@ -93,13 +93,13 @@
   "dock": {
     "background": "glassy",
     "pinned": [
+      "kitty",
       "org.gnome.Nautilus",
       "zen",
       "herdr-app",
       "Linear",
       "obsidian",
       "omacalc",
-      "kitty",
       "X",
       "YouTube"
     ],

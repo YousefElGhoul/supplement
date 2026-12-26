@@ -132,14 +132,36 @@ class Workstation(unittest.TestCase):
         ctl.write_text('#!/bin/sh\necho "$@"\n')
         ctl.chmod(0o755)
         for cmd, want in [
+            ("", "start tahoe-gpu"),
             ("start", "start tahoe-gpu"),
             ("shutdown", "stop tahoe-gpu --timeout 0"),
+            ("x86", "start tahoe-gpu"),
+            ("x86 status", "show tahoe-gpu"),
+            ("arm", "start macos-arm64"),
+            ("arm status", "show macos-arm64"),
+            ("arm shutdown", "stop macos-arm64 --timeout 0"),
         ]:
             self.assertEqual(
                 subprocess.check_output(
-                    [ctl.parent / "macos", cmd], env=self.env, text=True
+                    [ctl.parent / "macos", *cmd.split()], env=self.env, text=True
                 ).strip(),
                 want,
+            )
+        for name, arch in [("tahoe", "x86"), ("arm64", "arm")]:
+            entry = self.home / f".local/share/applications/macos-{name}.desktop"
+            self.assertIn(f"Exec=macos {arch}", entry.read_text().splitlines())
+        arm = ctl.with_name("reims-ctl-arm64")
+        arm.write_text('#!/bin/sh\necho "arm-helper $@"\n')
+        arm.chmod(0o755)
+        for arch, expected in [
+            ("arm", "arm-helper show macos-arm64"),
+            ("x86", "show tahoe-gpu"),
+        ]:
+            self.assertEqual(
+                subprocess.check_output(
+                    [ctl.parent / "macos", arch, "status"], env=self.env, text=True
+                ).strip(),
+                expected,
             )
 
     def test_standard_config_only_twice(self):

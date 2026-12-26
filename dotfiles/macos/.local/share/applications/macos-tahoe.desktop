@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=macOS Tahoe
+Name=macOS Tahoe (x86-64)
 Comment=Start the GPU-accelerated Tahoe VM
-Exec=macos start
+Exec=macos x86
 Icon=macos-tahoe
 Terminal=false
 Categories=System;Emulator;

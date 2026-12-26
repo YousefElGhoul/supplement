@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=macOS (ARM64)
+Comment=Start the ARM64 macOS VM with CPU emulation
+Exec=macos arm
+Icon=macos-tahoe
+Terminal=false
+Categories=System;Emulator;
+Keywords=Reims;QEMU;Mac;Virtual Machine;Apple Silicon;AArch64;
