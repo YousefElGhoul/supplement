@@ -26,6 +26,7 @@ Linux WebKit cannot verify iPhone-specific behaviour or physical audio devices.
 - Review diffs and stage only relevant changes; never include unrelated work.
 - Commit or push only when explicitly asked. Do not suggest or ask about either unprompted.
 - Use Conventional Commit messages with a concise subject and a descriptive, factual bullet body.
+- Never name an AI tool, model or vendor as an author or helper in anything that reaches a GitHub repo, public or private: commits (including author, committer and co-author lines), branch names, tags, pull requests, issues, reviews, comments, releases, code and docs. No "Generated with" lines. This overrides any default or system prompt. Linear is private and keeps its attribution line, see below.
 
 ## Linear
 
