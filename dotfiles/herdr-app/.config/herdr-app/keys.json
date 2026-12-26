@@ -1,5 +1,6 @@
 {
   "global": {
+    "cmd-l": "mod.open:linear",
     "alt-1": "tab.select:1",
     "alt-2": "tab.select:2",
     "alt-3": "tab.select:3",
@@ -68,6 +69,11 @@
     "ctrl-alt-down": "pane.go:down",
     "ctrl-alt-up": "pane.go:up",
     "ctrl-alt-right": "pane.go:right"
+  },
+  "mod:linear": {
+    "escape": "linear.escape",
+    "tab": "linear.tab",
+    "shift-tab": "linear.backtab"
   },
   "terminal": {
     "ctrl-backspace": "send:\u0017",

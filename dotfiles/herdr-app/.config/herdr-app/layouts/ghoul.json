@@ -153,6 +153,14 @@
                       "content": {
                         "mod": "github"
                       }
+                    },
+                    {
+                      "id": "linear",
+                      "type": "block",
+                      "content": {
+                        "mod": "linear",
+                        "props": { "panel": true }
+                      }
                     }
                   ],
                   "active": "files"
