@@ -6,9 +6,19 @@ if [[ ! -x $ctl ]]; then
   echo 'Run scripts/configs/install-macos.sh from Supplement first.' >&2
   exit 1
 fi
+vm=tahoe-gpu
+case ${1:-} in
+  x86|x86_64) shift ;;
+  arm|arm64)
+    vm=macos-arm64
+    if [[ -x $ctl-arm64 ]]; then ctl=$ctl-arm64; fi
+    shift ;;
+esac
+usage() { echo 'Usage: macos [x86|arm] [start|shutdown|status]' >&2; exit 2; }
+(( $# <= 1 )) || usage
 case ${1-start} in
-  start) exec "$ctl" start tahoe-gpu ;;
-  shutdown) exec "$ctl" stop tahoe-gpu --timeout 0 ;;
-  status) exec "$ctl" show tahoe-gpu ;;
-  *) echo 'Usage: macos [start|shutdown|status]' >&2; exit 2 ;;
+  start) exec "$ctl" start "$vm" ;;
+  shutdown) exec "$ctl" stop "$vm" --timeout 0 ;;
+  status) exec "$ctl" show "$vm" ;;
+  *) usage ;;
 esac

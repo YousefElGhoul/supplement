@@ -1,10 +1,37 @@
-# macOS Tahoe on Reims
+# macOS on Reims
 
-Launch **macOS Tahoe** from the app menu or run `macos`. `macos status`
+Launch **macOS Tahoe (x86-64)** from the app menu or run `macos`. `macos status`
 shows the VM settings. `macos shutdown` waits for a clean shutdown, including
 any save prompts in the VM. Finish file transfers first.
 
 The launcher icon is a circular crop of [Tahoe Light from 512 Pixels](https://media.512pixels.net/downloads/macos-wallpapers-6k/26-Tahoe-Light-6K.png).
+
+## Choosing a guest
+
+| Launcher | Start | Inspect | Shut down | Local SSH port |
+| --- | --- | --- | --- | --- |
+| macOS Tahoe (x86-64) | `macos x86` | `macos x86 status` | `macos x86 shutdown` | 10022 |
+| macOS (ARM64) | `macos arm` | `macos arm status` | `macos arm shutdown` | 10023 |
+
+The optional ARM64 guest has its own disk and account. On Intel it uses
+QEMU CPU emulation, which is slower than Tahoe under KVM. The existing
+clipboard and SSHFS services stay paired to Tahoe.
+
+For macOS 27.3, use the December 22 build or newer for ARM because the
+[December 14 graphics driver fails to load](https://github.com/steelbrain/reims-vgpu/issues/281).
+Keep the Tahoe binary in place. Extract the verified x86-64 Linux release
+under `~/.local/opt` and select it for ARM only:
+
+```bash
+ln -s ~/.local/opt/reims-vgpu-2026-12-22.6f5b0c8-linux-x86_64/bin/reims-ctl ~/.local/bin/reims-ctl-arm64
+reims-ctl-arm64 create macos-arm64 --ipsw latest --cpus 4 --memory 6G --resolution 1600x900 --ssh-port 10023
+macos arm
+```
+
+Wait for the first boot to create the Data volume and reset. With the guest
+stopped, run `"$(dirname "$(realpath ~/.local/bin/reims-ctl-arm64)")/reims-restore" finish-eacs ~/.local/share/reims-ctl/vms/macos-arm64`.
+Repeat the first boot and finish step only if requested. Then start `macos arm`
+for Setup Assistant. The IPSW download selects Apple's current release.
 
 ## New x86-64 Omarchy laptop
 
