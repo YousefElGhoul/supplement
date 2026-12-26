@@ -31,6 +31,26 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "case \"$(jq -r .transcript_path)\" in \"$HOME\"/.claude/projects/-home-ghoul-Projects-Neurolog/*|\"$HOME\"/.claude/projects/-home-ghoul-Projects-Neurolog-*) cd \"$HOME/Projects/Neurolog/neurolog-agent-archive\" && setsid -f ./sync.sh >sync.log 2>&1 </dev/null;; esac",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "case \"$(jq -r .transcript_path)\" in \"$HOME\"/.claude/projects/-home-ghoul-Projects-Neurolog/*|\"$HOME\"/.claude/projects/-home-ghoul-Projects-Neurolog-*) cd \"$HOME/Projects/Neurolog/neurolog-agent-archive\" && setsid -f ./sync.sh >sync.log 2>&1 </dev/null;; esac",
+            "timeout": 10
+          }
+        ]
       }
     ]
   },
